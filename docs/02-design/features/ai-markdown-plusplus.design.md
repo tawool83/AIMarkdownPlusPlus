@@ -1,0 +1,861 @@
+# ai-markdown-plusplus Design Document (1단계: WebView2 뷰어)
+
+> **Summary**: MarkdownViewer++를 대체하는 WebView2 기반 뷰어를 새 솔루션 구조로 다시 작성한다. 2단계(AI 채팅)가 그대로 올라갈 수 있는 호스트·메시지 라우터·모듈 경계를 함께 만든다.
+>
+> **Project**: AIMarkdownPlusPlus
+> **Version**: 0.1.0
+> **Author**: tawool83
+> **Date**: 2026-12-10
+> **Status**: Draft
+> **Planning Doc**: [ai-markdown-plusplus.plan.md](../../01-plan/features/ai-markdown-plusplus.plan.md)
+> **범위**: Plan의 1단계(M0·M1, FR-01~FR-13). 2~4단계는 단계별 Design 문서를 따로 작성한다.
+
+---
+
+## Context Anchor
+
+> Plan 문서에서 복사. Design → Do 전환에서 맥락을 유지한다.
+
+| Key | Value |
+|-----|-------|
+| **WHY** | 업데이트가 끊긴 뷰어의 기능 한계(JS 미실행)와, AI를 쓰려면 에디터 밖으로 나가야 하는 동선 단절을 해소한다. |
+| **WHO** | 본인 1명. Notepad++를 상시 띄워두고 md 메모·운영 문서를 다루는 개발자/DBA. Windows 10/11, Notepad++ x64, 회사 PC(i7-12700, 64GB, 외장 GPU 없음, 외부 CDN 차단 가능). |
+| **RISK** | ① DllExport가 .NET 4.8·x64에서 불안정하면 플러그인이 로드되지 않는다. ② 회사의 외부 AI API 사용 정책이 미확인이다. ③ 범위 확장으로 일정이 밀린다. |
+| **SUCCESS** | 원본 플러그인을 제거해도 불편이 없다. 코드 복사가 클릭 1번이다. Notepad++ 안에서 문서 요약·질문·답변 삽입이 된다. 폴더 색인 후 근거 파일과 함께 답변한다. 설정 하나로 API ↔ 로컬 LLM 전환과 AI 끄기가 된다. |
+| **SCOPE** | 1단계 WebView2 뷰어(M0·M1) → 2단계 AI 공급자 + 채팅(M2) → 3단계 폴더 색인 + RAG(M3) → 4단계 선택 기능(M4). |
+
+---
+
+## 1. Overview
+
+### 1.1 Design Goals
+
+- 원본 MarkdownViewer++의 뷰어 기능을 WebView2 위에서 다시 구현해 원본을 제거해도 불편이 없게 한다 (SC-01).
+- 코드 블록 복사·언어 라벨·하이라이팅을 제공한다 (SC-02).
+- 2단계 채팅이 호스트 코드를 고치지 않고 모듈 하나를 추가하는 것으로 붙도록 경계를 만든다.
+- Notepad++ 프로세스 안에서 도는 코드이므로 어떤 실패도 Notepad++를 죽이지 않는다.
+
+### 1.2 Design Principles
+
+- **코드는 분리, 플러그인은 하나**: 프로젝트와 폴더는 나누되 배포 DLL과 WebView2 인스턴스는 하나다.
+- **Notepad++ 의존 격리**: Viewer와 Chat은 Notepad++ 타입을 직접 쓰지 않고 인터페이스(`INppHost`, `IEditorGateway`)로만 접근한다. 덕분에 Notepad++ 없이 단위 테스트한다.
+- **메시지 단일 채널**: C#↔JS 통신은 `{ type, payload }` 하나로 통일하고, 모듈은 자기 접두어(`viewer.*`, `chat.*`)의 핸들러만 등록한다.
+- **UI 스레드 비차단**: 텍스트 읽기만 UI 스레드에서 하고, Markdown 변환과 파일 입출력은 백그라운드에서 한다.
+- **오프라인 우선**: 실행 시점에 외부 네트워크 요청을 하지 않는다.
+
+### 1.3 원본 분석 요약 (2026-12-10, upstream/master 0.8.2)
+
+| 항목 | 원본 상태 | 설계에 주는 영향 |
+|------|-----------|------------------|
+| 규모 | 프로젝트 1개. 고유 로직 약 1,400줄, 나머지 약 15,000줄은 Notepad++ 연동 템플릿(`PluginInfrastructure/`, NppPlugin.NET v0.94) | 고유 로직이 작아 다시 쓰는 비용이 크지 않다 |
+| 빌드 | .NET Framework 4.0, 구형 csproj, `packages.config`, ILMerge로 단일 DLL | WebView2는 네이티브 로더가 있어 ILMerge를 쓸 수 없다. 의존 DLL을 플러그인 폴더에 두고 `AssemblyResolve`로 로드한다 |
+| export | 저장소에 동봉된 `NppPlugin.DllExport` MSBuild 태스크. Visual Studio의 C++ 도구 경로와 `ildasm`을 요구한다 | 개발 PC에 Visual Studio와 `ildasm`이 없다. export 방식을 M0에서 다시 정한다 (§2.5) |
+| 알림 구조체 | `ScNotification.position`이 `int`(4바이트) | Notepad++ 8.3 이후 x64는 `Sci_Position`이 8바이트다. 원본 정의로는 `ModificationType` 등 뒤따르는 필드의 위치가 어긋난다. 연동 템플릿을 최신본으로 교체한다 |
+| 렌더링 | `AbstractRenderer`(도킹 폼 + 상단 메뉴) + `HtmlPanel`. 편집마다 HTML 전체를 다시 넣는다 | 전부 새로 작성한다 |
+| 스크롤 동기화 | 에디터 스크롤바 비율을 뷰어 스크롤 비율로 옮긴다 | 줄 번호 기반으로 바꾸고 비율 방식은 대체 수단으로 남긴다 (§4.3) |
+| 설정 | INI 파일. 구조체 필드를 리플렉션으로 읽고 쓴다 | JSON 파일로 바꾼다. 원본 설정은 이관하지 않는다 |
+| 부가 기능 | Outlook 메일 보내기, 인쇄, HTML 클립보드 복사, 사용자 CSS, 확장자 필터 | 사용자 CSS·확장자 필터·HTML 클립보드 복사는 유지한다. 인쇄와 Outlook 메일은 제거한다 |
+
+### 1.4 개발 환경 확인 결과 (2026-12-10, 이 PC)
+
+| 항목 | 결과 |
+|------|------|
+| Notepad++ | 8.5.7 x64, `C:\Program Files\Notepad++` |
+| 원본 MarkdownViewer++ | 설치돼 있음. 공존 검증에 쓴다 |
+| WebView2 런타임 | 설치돼 있음 (158.0.4370.61) |
+| .NET Framework | 4.8 이상 |
+| .NET SDK | 9.0.321 |
+| Visual Studio / MSBuild | 찾지 못함 |
+| `ilasm.exe` | 있음 (`Framework64\v4.0.30319`) |
+| `ildasm.exe` | 찾지 못함 |
+
+회사 PC의 환경은 따로 확인해야 한다.
+
+---
+
+## 2. Architecture
+
+### 2.0 Architecture Comparison
+
+| Criteria | Option A: 최소 변경 | Option B: 전면 재작성 | Option C: 실용 절충 |
+|----------|:-:|:-:|:-:|
+| **Approach** | 원본 구조 유지, HtmlPanel 자리에 WebView2만 교체 | 연동 템플릿만 가져오고 나머지를 새로 작성. 인터페이스 분리와 테스트 프로젝트 포함 | 솔루션 재구성 후 원본 로직을 옮겨 쓰고 렌더링 폼만 새로 작성 |
+| **New Files** | 약 8 | 약 55 | 약 35 |
+| **Modified Files** | 약 10 | 0 (원본 프로젝트는 마지막에 삭제) | 약 8 |
+| **Complexity** | Low | High | Medium |
+| **Maintainability** | Low | High | Medium |
+| **Effort** | Low | High | Medium |
+| **Risk** | 2단계에서 구조를 다시 바꿔야 한다 | M1 기간(2~3주)을 넘길 수 있다 | 원본 코드의 결합이 일부 남는다 |
+
+**Selected**: Option B (전면 재작성)
+
+**Rationale**: 사용자가 선택했다(2026-12-10). 원본의 고유 로직이 약 1,400줄로 작고, 알림 구조체 문제 때문에 연동 템플릿도 어차피 교체해야 한다. 옮겨 쓸 수 있는 코드가 적어 절충안의 이점이 작다. 기간 위험은 모듈 단위 세션 분할(§11.3)과 M0 검증으로 줄인다.
+
+### 2.1 Component Diagram
+
+```
+┌──────────────────────── notepad++.exe (x64) ────────────────────────┐
+│                                                                      │
+│  Notepad++ / Scintilla                                               │
+│        │ setInfo, beNotified, 메뉴 명령                              │
+│        ▼                                                             │
+│  ┌──────────────── AIMarkdownPlusPlus.dll ───────────────────────┐   │
+│  │  PluginEntry (네이티브 export)  →  PluginRoot (조립 지점)      │   │
+│  │                                        │                      │   │
+│  │  ┌─ Infrastructure ────────────────────┼───────────────────┐  │   │
+│  │  │ Npp/ (연동 템플릿)   NppHost, EditorGateway            │  │   │
+│  │  │ Hosting/  AssemblyLoader, Logger, PluginInfo           │  │   │
+│  │  │ Docking/  DockPanelForm                                │  │   │
+│  │  │ Web/      WebViewHost, MessageRouter, DocResourceHandler│ │   │
+│  │  │ Settings/ PluginSettings, JsonSettingsStore, SettingsDialog││   │
+│  │  │ Modules/  IFeatureModule, ModuleContext                │  │   │
+│  │  └────────────▲──────────────────────────▲────────────────┘  │   │
+│  │               │                          │                   │   │
+│  │        ┌──────┴──────┐            ┌──────┴──────┐            │   │
+│  │        │   Viewer    │            │    Chat     │──▶ Core    │   │
+│  │        │ ViewerModule│            │ ChatModule  │  (2단계)   │   │
+│  │        └─────────────┘            └─────────────┘            │   │
+│  └──────────────────────────┬────────────────────────────────────┘   │
+│                             │ PostWebMessageAsJson / WebMessageReceived
+│                             ▼                                        │
+│  ┌──────────── WebView2 (도킹 패널 안, 인스턴스 1개) ─────────────┐  │
+│  │  assets/index.html                                             │  │
+│  │   bridge.js ── app.js (탭·테마) ── viewer.js ── chat.js(자리)  │  │
+│  └────────────────────────────────────────────────────────────────┘  │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+### 2.2 Data Flow
+
+**편집 → 미리보기 갱신**
+
+```
+SCN_MODIFIED (UI 스레드)
+  → ViewerModule: 갱신 예약 (디바운스 150ms)
+  → 타이머 만료 (UI 스레드): IEditorGateway.GetText(), 순번 n 부여
+  → Task.Run: MarkdownRenderer.Render(text) → html
+  → UI 스레드로 복귀: 순번 n이 최신이면 router.Post("viewer.render", { html, seq, docKey, firstLine })
+  → viewer.js: #content.innerHTML 교체 → 코드 블록 하이라이팅·버튼 부착 → 스크롤 위치 복원
+```
+
+**코드 복사**
+
+```
+복사 버튼 클릭 (viewer.js) → post("viewer.copyCode", { blockId, code })
+  → ViewerModule: IClipboardService.SetText(code)
+  → router.Post("viewer.codeCopied", { blockId, ok })
+  → viewer.js: 버튼 문구를 1.5초간 "복사됨"으로 바꾼다
+```
+
+**스크롤 동기화**
+
+```
+SCN_UPDATEUI (SC_UPDATE_V_SCROLL) → IEditorGateway.GetFirstVisibleDocLine()
+  → router.Post("viewer.scrollTo", { line, ratio })
+  → viewer.js: data-line이 line 이하인 마지막 블록과 다음 블록 사이를 보간해 scrollTop 설정
+```
+
+### 2.3 Dependencies
+
+**의존 규칙**
+
+| From | 참조 가능 | 참조 금지 |
+|------|-----------|-----------|
+| `Viewer/` | `Infrastructure/` (Npp 제외한 추상화), Markdig | `Chat/`, `Core`, `Infrastructure/Npp/` 타입 직접 사용 |
+| `Chat/` | `Infrastructure/`, `Core` | `Viewer/` |
+| `Infrastructure/` | 연동 템플릿, WebView2, Newtonsoft.Json | `Viewer/`, `Chat/`, `Core` |
+| `PluginRoot`, `PluginEntry` (프로젝트 루트) | 전부. 모듈을 조립하는 유일한 지점이다 | - |
+| `Core` | .NET Standard 2.0 기본 라이브러리 | Notepad++, WinForms, WebView2 |
+
+한 어셈블리 안의 폴더 경계는 컴파일러가 막아주지 않는다. `ArchitectureTests`가 소스의 `using`과 네임스페이스를 검사해 위반을 테스트 실패로 만든다 (§8.2).
+
+**외부 패키지**
+
+| 패키지 | 용도 | 선택 이유 |
+|--------|------|-----------|
+| `Microsoft.Web.WebView2` | 렌더링 | Core와 WinForms DLL만 배포한다. Wpf DLL은 제외한다 |
+| `Markdig.Signed` | Markdown → HTML | 강한 이름이 있어 다른 플러그인이 다른 버전의 Markdig를 올려도 함께 로드된다 |
+| `Newtonsoft.Json` | 메시지와 설정 직렬화 | DLL 하나로 끝난다. `System.Text.Json`은 .NET Framework에서 의존 DLL이 여럿 딸려 오는데, notepad++.exe에는 바인딩 리디렉션을 걸 수 없다 |
+| highlight.js (JS, 로컬 번들) | 하이라이팅 | BSD-3-Clause. common 묶음에 powershell, dockerfile, nginx, pgsql을 더한 사용자 정의 빌드 |
+| xUnit (테스트 전용) | 단위 테스트 | - |
+
+### 2.4 솔루션 구조
+
+```
+AIMarkdownPlusPlus.sln
+├─ src/
+│  ├─ AIMarkdownPlusPlus.Core/               netstandard2.0. 1단계에서는 빈 프로젝트
+│  └─ AIMarkdownPlusPlus.NppPlugin/          net48, x64, AssemblyName=AIMarkdownPlusPlus
+│     ├─ PluginEntry.cs                      네이티브 export (isUnicode, setInfo, getName, getFuncsArray, beNotified, messageProc)
+│     ├─ PluginRoot.cs                       조립 지점: 설정·호스트·모듈 생성, 메뉴 등록, 알림 분배
+│     ├─ Infrastructure/
+│     │  ├─ Npp/                             최신 연동 템플릿 원본 (수정하지 않는다)
+│     │  ├─ Hosting/                         PluginInfo, AssemblyLoader, Logger, SafeCall
+│     │  ├─ Abstractions/                    INppHost, IEditorGateway, IWebBridge, IClipboardService, IDialogService, ISettingsStore
+│     │  ├─ NppAdapters/                     NppHost, EditorGateway (Abstractions 구현)
+│     │  ├─ Docking/                         DockPanelForm
+│     │  ├─ Web/                             WebViewHost, MessageRouter, WebMessage, DocResourceHandler
+│     │  ├─ Settings/                        PluginSettings, JsonSettingsStore, SettingsDialog
+│     │  └─ Modules/                         IFeatureModule, ModuleContext
+│     ├─ Viewer/
+│     │  ├─ ViewerModule.cs
+│     │  ├─ MarkdownRenderer.cs
+│     │  ├─ RenderScheduler.cs
+│     │  ├─ ScrollSync.cs
+│     │  ├─ ExtensionFilter.cs
+│     │  └─ Export/                          HtmlExporter, PdfExporter, ClipboardHtmlExporter, CfHtml
+│     ├─ Chat/
+│     │  └─ ChatModule.cs                    1단계에서는 자리만
+│     └─ assets/                             빌드 시 출력 폴더로 복사
+│        ├─ index.html
+│        ├─ css/   app.css, theme-light.css, theme-dark.css, print.css
+│        ├─ js/    bridge.js, app.js, viewer.js, chat.js
+│        ├─ vendor/highlight/                highlight.min.js, github.min.css, github-dark.min.css
+│        └─ licenses/
+├─ tests/
+│  └─ AIMarkdownPlusPlus.NppPlugin.Tests/    net48, xUnit
+├─ build/                                    Directory.Build.props, DllExport.targets, Stage.targets
+├─ scripts/                                  install.ps1
+└─ docs/
+```
+
+원본 `MarkdownViewerPlusPlus/` 폴더는 upstream 병합으로 들어온 뒤 동작 비교용으로 남겨 두고, 1단계 마지막 모듈에서 삭제한다.
+
+### 2.5 빌드와 export 방식
+
+| 결정 | 내용 |
+|------|------|
+| 프로젝트 형식 | SDK 스타일 csproj, `PackageReference`. `dotnet build -c Release -p:Platform=x64`로 빌드한다. Visual Studio 없이 빌드되는 것을 목표로 한다 |
+| WinForms | `UseWindowsForms=true`. 디자이너와 `.resx`는 쓰지 않고 폼을 코드로 만든다. 아이콘은 일반 포함 리소스로 읽는다 |
+| 이름 상수 | `PluginInfo.Name = "AIMarkdownPlusPlus"` 한 곳. DLL 이름, 메뉴 이름, 설정 폴더, 가상 호스트 이름이 모두 여기서 나온다 |
+| export | `build/DllExport.targets` 한 파일에 격리한다. 방식을 바꿔도 이 파일과 `PluginEntry.cs`의 특성만 바뀐다 |
+
+**export 방식 후보 (M0에서 위에서부터 검증)**
+
+| 순위 | 방식 | 장점 | 확인할 점 |
+|:----:|------|------|-----------|
+| 1 | IL 왕복: NuGet의 `Microsoft.NETCore.ILDAsm`과 `Microsoft.NETCore.ILAsm`으로 분해 → export 지시문 삽입 → 재조립 | Visual Studio가 필요 없다 | .NET Framework 4.8 어셈블리를 정상 왕복하는지 |
+| 2 | 최신 연동 템플릿에 동봉된 `NppPlugin.DllExport` 태스크 | Notepad++ .NET 플러그인의 표준 방식 | `dotnet build`에서 태스크가 로드되는지, `ildasm`을 어디서 구할지 |
+| 3 | Visual Studio Build Tools 설치 후 2번 | 가장 검증된 경로 | 회사 PC 설치 가능 여부 |
+
+**M0 통과 조건**: 메뉴 항목 하나와 "hello"를 띄우는 WebView2 도킹 패널만 있는 최소 플러그인이 Notepad++ 8.5.7 x64에서 로드된다. 이 조건이 export, `dotnet build`, `AssemblyResolve`, 도킹 안의 WebView2를 한 번에 검증한다.
+
+**배포 폴더** (`dist/AIMarkdownPlusPlus/` → `C:\Program Files\Notepad++\plugins\AIMarkdownPlusPlus\`)
+
+```
+AIMarkdownPlusPlus.dll
+AIMarkdownPlusPlus.Core.dll
+Markdig.Signed.dll
+Newtonsoft.Json.dll
+Microsoft.Web.WebView2.Core.dll
+Microsoft.Web.WebView2.WinForms.dll
+WebView2Loader.dll            (x64)
+assets/
+LICENSE, licenses/
+```
+
+---
+
+## 3. Data Model
+
+### 3.1 설정 (`PluginSettings`)
+
+저장 위치: `%APPDATA%\Notepad++\plugins\config\AIMarkdownPlusPlus\settings.json`. 폴더는 `NPPM_GETPLUGINSCONFIGDIR`로 얻는다.
+
+```csharp
+public sealed class PluginSettings
+{
+    public int SchemaVersion { get; set; } = 1;
+
+    // 일반
+    public ThemeMode Theme { get; set; } = ThemeMode.FollowNpp;   // FollowNpp | Light | Dark
+    public bool SyncScroll { get; set; } = true;
+    public string FileExtensions { get; set; } = "";               // 쉼표 구분. 비어 있으면 모든 파일
+    public bool IncludeNewFiles { get; set; } = true;              // 저장 전 "new 1" 문서 포함
+    public string CustomCss { get; set; } = "";
+    public string ActiveTab { get; set; } = "viewer";              // viewer | chat
+
+    // 내보내기
+    public PdfOrientation PdfOrientation { get; set; } = PdfOrientation.Portrait;
+    public PdfPageSize PdfPageSize { get; set; } = PdfPageSize.A4; // A3 | A4 | A5 | Letter | Legal
+    public int[] PdfMarginsMm { get; set; } = { 5, 5, 5, 5 };      // 좌, 상, 우, 하
+    public bool OpenPdfAfterExport { get; set; } = false;
+    public bool OpenHtmlAfterExport { get; set; } = false;
+
+    // AI (1단계에서는 토글만)
+    public bool AiEnabled { get; set; } = false;
+
+    // 진단
+    public bool DevToolsEnabled { get; set; } = false;
+}
+```
+
+- 읽기에 실패하거나 JSON이 깨졌으면 기본값으로 시작하고 깨진 파일은 `settings.json.bak`으로 옮긴다.
+- 저장은 임시 파일에 쓴 뒤 교체한다.
+- 원본 MarkdownViewer++의 INI 설정은 읽지 않는다.
+
+### 3.2 사용자 데이터 폴더
+
+```
+%APPDATA%\Notepad++\plugins\config\AIMarkdownPlusPlus\
+├─ settings.json
+├─ plugin.log            (1MB를 넘으면 plugin.log.1로 한 번 회전)
+└─ WebView2\             (UserDataFolder)
+```
+
+### 3.3 문서 상태 (`DocumentInfo`)
+
+```csharp
+public sealed class DocumentInfo
+{
+    public string BufferId { get; }      // NPPN_BUFFERACTIVATED의 버퍼 ID
+    public string FullPath { get; }      // 저장 전 문서는 "new 1" 같은 이름
+    public string Directory { get; }     // 저장 전 문서는 null
+    public string Extension { get; }     // 점 없는 소문자
+    public bool IsUntitled { get; }
+}
+```
+
+---
+
+## 4. 메시지 규격과 핵심 동작
+
+### 4.1 메시지 형식
+
+```json
+{ "type": "viewer.render", "payload": { } }
+```
+
+- `type`은 `{영역}.{동작}` 형식이다. 영역은 `app`, `viewer`, `chat` 중 하나다.
+- `MessageRouter.On(type, handler)`로 등록한다. 같은 `type`을 두 번 등록하면 예외를 던진다.
+- 등록되지 않은 `type`이 오면 로그만 남기고 무시한다.
+- 핸들러 안에서 난 예외는 라우터가 잡아 로그로 남긴다.
+- 웹이 `app.ready`를 보내기 전에 호스트가 보낸 메시지는 큐에 쌓았다가 `app.ready` 뒤에 순서대로 보낸다.
+
+### 4.2 메시지 목록 (1단계)
+
+**호스트 → 웹**
+
+| type | payload | 설명 |
+|------|---------|------|
+| `app.init` | `{ theme, customCss, aiEnabled, activeTab, pluginName, version }` | `app.ready`에 대한 응답. 초기 상태 전체 |
+| `app.theme` | `{ theme, customCss }` | 테마나 사용자 CSS 변경. `theme`은 `light` 또는 `dark` |
+| `app.config` | `{ aiEnabled, activeTab }` | AI 토글 변경, 메뉴에서 탭 전환 |
+| `viewer.render` | `{ html, seq, docKey, firstLine }` | 본문 교체. `docKey`가 바뀌면 스크롤을 `firstLine` 기준으로 새로 잡는다 |
+| `viewer.notice` | `{ kind, text }` | 본문 대신 안내를 보여준다. `kind`는 `filtered`(확장자 필터 제외), `error` |
+| `viewer.scrollTo` | `{ line, ratio }` | 스크롤 동기화 |
+| `viewer.codeCopied` | `{ blockId, ok }` | 복사 결과 |
+
+**웹 → 호스트**
+
+| type | payload | 설명 |
+|------|---------|------|
+| `app.ready` | `{}` | 스크립트 로드 완료 |
+| `app.tabChanged` | `{ tab }` | 사용자가 탭을 눌렀다. 설정에 저장한다 |
+| `app.error` | `{ message, source, line }` | `window.onerror`로 잡은 오류. 로그에 남긴다 |
+| `viewer.copyCode` | `{ blockId, code }` | 코드 원문 복사 요청 |
+| `viewer.openLink` | `{ href }` | 링크 클릭. `http`, `https`, `mailto`만 기본 브라우저로 연다 |
+
+2단계에서 `chat.send`, `chat.stream` 등을 추가한다.
+
+### 4.3 핵심 동작
+
+**렌더링 (FR-05)**
+
+- Markdig 파이프라인은 `UseAdvancedExtensions()`를 쓴다. 원본과 같은 확장 집합이다.
+- 파싱 후 최상위 블록마다 `data-line="{시작 줄}"` 특성을 붙인다. 스크롤 동기화가 이 값을 쓴다.
+- 직전에 보낸 HTML과 같으면 메시지를 보내지 않는다.
+- 순번(`seq`)이 최신이 아닌 결과는 버린다.
+- 문서가 1MB를 넘으면 디바운스를 500ms로 늘린다.
+- 웹에서는 `#content.innerHTML`만 바꾼다. 페이지를 다시 로드하지 않는다.
+
+**스크롤 동기화 (FR-06)**
+
+- 방향은 에디터 → 뷰어 한쪽이다. 원본과 같다.
+- 줄 번호 기준으로 맞춘다. `data-line`이 있는 블록 중 대상 줄을 감싸는 앞뒤 블록을 찾아 그 사이를 줄 수 비율로 보간한다.
+- `data-line` 블록이 하나도 없으면 `ratio`(첫 보이는 줄 ÷ 스크롤 가능한 줄 수)로 맞춘다.
+- 줄 바꿈(word wrap)과 접힌 줄을 반영하려고 화면 줄이 아니라 문서 줄(`SCI_DOCLINEFROMVISIBLE`)을 쓴다.
+
+**상대경로 이미지 (FR-08)**
+
+- 자산은 `https://app.aimdpp.example/`에 `SetVirtualHostNameToFolderMapping`으로 `assets/` 폴더를 매핑한다.
+- 문서 이미지는 `https://doc.aimdpp.example/` 요청을 `WebResourceRequested`로 가로채 현재 문서 폴더 기준으로 파일을 읽어 응답한다 (`DocResourceHandler`).
+- **Plan과 다른 점**: Plan의 FR-08은 문서 폴더도 `SetVirtualHostNameToFolderMapping`으로 매핑한다고 적었다. 폴더 매핑은 매핑한 폴더 밖(`../images/a.png`)을 줄 수 없어서, 문서 이미지는 요청 가로채기로 바꾼다.
+- 이미지 확장자(png, jpg, jpeg, gif, svg, webp, bmp, ico)만 응답한다. 그 밖의 파일은 404를 돌려준다.
+- viewer.js가 본문을 넣은 뒤 상대경로 `img[src]`를 `https://doc.aimdpp.example/` 기준 주소로 바꾼다. `http`, `https`, `data:` 주소는 그대로 둔다.
+- 저장 전 문서는 폴더가 없으므로 상대경로 이미지를 표시하지 않는다.
+
+**코드 블록 (FR-09, FR-10)**
+
+- 본문 교체 뒤 `pre > code`마다 `hljs.highlightElement`를 호출한다. 언어는 Markdig가 붙인 `language-xxx` 클래스에서 읽는다. 언어가 없으면 하이라이팅하지 않는다 (자동 감지를 끈다).
+- 각 `pre`를 래퍼로 감싸 우측 상단에 언어 라벨과 "복사" 버튼을 둔다. 버튼은 마우스를 올렸을 때 보인다.
+- 복사할 문자열은 하이라이팅 전 `code.textContent`다.
+- 라벨과 버튼에는 `no-export` 클래스를 붙여 내보내기와 인쇄에서 뺀다.
+
+**테마 (FR-11)**
+
+- `FollowNpp`일 때 `NPPM_ISDARKMODEENABLED`로 판단하고, `NPPN_DARKMODECHANGED`가 오면 다시 보낸다. 이 메시지들은 Notepad++ 8.4.1 이후에 있다. 지원하지 않는 버전이면 라이트로 둔다.
+- 테마는 `<html data-theme="dark">` 특성 하나로 바꾼다. highlight.js 테마 CSS도 이 특성에 따라 바뀐다.
+- 사용자 CSS는 `<style id="custom-css">`에 넣어 기본 테마 뒤에 적용한다.
+
+**탭과 AI 토글 (FR-03, FR-12)**
+
+- 탭 바는 HTML 안에 있다. `aiEnabled`가 거짓이면 탭 바 전체를 숨긴다 (탭이 하나뿐이므로).
+- 1단계의 채팅 탭은 "준비 중" 문구만 보여준다.
+- AI를 끄면 "채팅 열기" 메뉴 항목을 플러그인 메뉴에서 뺀다 (`RemoveMenu`). 켜면 다시 넣는다. 항목 조작에 실패하면 비활성화(회색)로 대신한다.
+
+**내보내기 (FR-07)**
+
+| 기능 | 방법 |
+|------|------|
+| HTML | 웹의 `AimdppExport.getHtml()`을 `ExecuteScriptAsync`로 호출해 하이라이팅이 적용되고 `no-export` 요소가 빠진 본문을 받는다. 테마 CSS, highlight.js 테마 CSS, 사용자 CSS를 `<style>`로 넣은 단일 파일을 쓴다. 항상 라이트 테마로 내보낸다 |
+| PDF | `CoreWebView2.PrintToPdfAsync`. 용지, 방향, 여백은 설정값을 `CoreWebView2PrintSettings`로 옮긴다. `print.css`가 탭 바와 버튼을 숨기고 라이트 테마를 강제한다 |
+| HTML 클립보드 복사 | HTML 내보내기와 같은 문서를 CF_HTML 형식과 일반 텍스트로 함께 클립보드에 넣는다 |
+
+저장 대화상자의 기본 파일 이름은 현재 문서 이름에 확장자만 바꾼 것이고, 기본 폴더는 현재 문서 폴더다.
+
+**확장자 필터**
+
+- `FileExtensions`가 비어 있으면 모든 파일을 렌더링한다.
+- 저장 전 문서는 `IncludeNewFiles`에 따른다.
+- 원본은 문자열 포함 여부로 비교해서 `md`가 `cmd`에도 맞았다. 쉼표로 나눈 뒤 정확히 일치하는지 비교한다.
+- 제외된 파일이면 `viewer.notice`로 안내를 보여준다.
+
+---
+
+## 5. UI/UX Design
+
+### 5.1 Screen Layout
+
+**도킹 패널** (기본 위치: 오른쪽)
+
+```
+┌──────────────────────────────────────────┐
+│ [미리보기] [채팅]            ← AI가 꺼져 있으면 이 줄 전체 숨김
+├──────────────────────────────────────────┤
+│  # 문서 제목                             │
+│                                          │
+│  본문 …                                  │
+│  ┌────────────────────────────────────┐  │
+│  │                      sql  [복사]   │  │ ← 마우스를 올리면 표시
+│  │ SELECT * FROM t;                   │  │
+│  └────────────────────────────────────┘  │
+│                                          │
+└──────────────────────────────────────────┘
+```
+
+**플러그인 메뉴** (플러그인 > AIMarkdownPlusPlus)
+
+```
+미리보기 열기/닫기          ✓
+채팅 열기                   (AI가 꺼져 있으면 없음)
+───────────────
+스크롤 동기화               ✓
+───────────────
+HTML로 내보내기...
+PDF로 내보내기...
+HTML로 클립보드에 복사
+───────────────
+설정...
+정보
+```
+
+- 기본 단축키는 지정하지 않는다. 원본의 Ctrl+Shift+M과 겹치지 않게 하려는 것이다. 사용자가 Notepad++의 단축키 설정에서 지정한다.
+
+**설정 창** (모달, 코드로 만든 WinForms)
+
+```
+┌ 설정 ─────────────────────────────────────┐
+│ [일반] [내보내기] [AI]                    │
+│                                           │
+│ 일반:     테마 (Notepad++ 따라가기/라이트/다크)
+│           스크롤 동기화 [✓]               │
+│           렌더링할 확장자 [md,markdown  ] │
+│           저장 전 새 문서 포함 [✓]        │
+│           사용자 CSS [여러 줄 입력]       │
+│ 내보내기: PDF 방향, 용지, 여백(좌/상/우/하 mm)
+│           내보낸 뒤 열기 (PDF) [ ] (HTML) [ ]
+│ AI:       AI 기능 사용 [ ]                │
+│           (공급자 설정은 2단계에서 추가)  │
+│                         [확인] [취소]     │
+└───────────────────────────────────────────┘
+```
+
+### 5.2 User Flow
+
+```
+플러그인 메뉴 > 미리보기 열기 → 도킹 패널 표시 → 현재 문서 렌더링
+  → 편집: 150ms 뒤 본문만 갱신
+  → 에디터 스크롤: 뷰어가 같은 줄로 이동
+  → 다른 탭으로 전환: 그 문서로 다시 렌더링
+  → 코드 블록에 마우스 → 복사 클릭 → "복사됨"
+  → 패널 닫기(X): 메뉴 체크 해제
+```
+
+### 5.3 Component List
+
+| Component | Location | Responsibility |
+|-----------|----------|----------------|
+| `PluginEntry` | 프로젝트 루트 | 네이티브 export. 모든 진입점을 `SafeCall`로 감싼다 |
+| `PluginRoot` | 프로젝트 루트 | 객체 조립, 메뉴 등록, 알림을 모듈로 분배 |
+| `AssemblyLoader` | Infrastructure/Hosting | `AssemblyResolve`로 플러그인 폴더의 DLL을 로드. 의존 패키지 타입을 참조하지 않는다 |
+| `DockPanelForm` | Infrastructure/Docking | 도킹 등록, 표시/숨김, 닫힘 알림 |
+| `WebViewHost` | Infrastructure/Web | WebView2 환경 생성, 런타임 감지, 자산 호스트 매핑, 탐색 차단 |
+| `MessageRouter` | Infrastructure/Web | type별 핸들러 등록과 분배, 준비 전 메시지 큐 |
+| `DocResourceHandler` | Infrastructure/Web | 문서 이미지 요청 응답 |
+| `JsonSettingsStore` | Infrastructure/Settings | 설정 읽기, 저장, 변경 이벤트 |
+| `SettingsDialog` | Infrastructure/Settings | 설정 창 |
+| `NppHost`, `EditorGateway` | Infrastructure/NppAdapters | Notepad++와 Scintilla 호출을 인터페이스 뒤로 숨긴다 |
+| `ViewerModule` | Viewer | 뷰어 기능의 진입점. 알림 처리와 `viewer.*` 핸들러 |
+| `MarkdownRenderer` | Viewer | Markdig 변환, `data-line` 부착 |
+| `RenderScheduler` | Viewer | 디바운스와 순번 관리 |
+| `ScrollSync` | Viewer | 줄과 비율 계산 |
+| `ExtensionFilter` | Viewer | 렌더링 대상 판정 |
+| `HtmlExporter`, `PdfExporter`, `ClipboardHtmlExporter` | Viewer/Export | 내보내기 3종 |
+| `ChatModule` | Chat | 1단계에서는 빈 모듈 |
+| `bridge.js` | assets/js | `on(type, handler)`, `post(type, payload)` |
+| `app.js` | assets/js | 탭 전환, 테마 적용, 오류 보고 |
+| `viewer.js` | assets/js | 본문 교체, 하이라이팅, 복사 버튼, 스크롤, 내보내기용 HTML |
+
+**모듈 계약**
+
+```csharp
+public interface IFeatureModule
+{
+    string Name { get; }                               // "viewer", "chat"
+    void Initialize(ModuleContext context);            // 핸들러 등록
+    void OnNotification(NppNotification notification); // 정규화된 알림
+    void OnPanelVisibilityChanged(bool visible);
+    void OnSettingsChanged(PluginSettings settings);
+    void Shutdown();
+}
+
+public sealed class ModuleContext
+{
+    public INppHost Host { get; }
+    public IEditorGateway Editor { get; }
+    public IWebBridge Web { get; }                     // On(type, handler), Post(type, payload)
+    public ISettingsStore Settings { get; }
+    public IClipboardService Clipboard { get; }
+    public IDialogService Dialogs { get; }
+    public Logger Log { get; }
+}
+```
+
+`NppNotification`은 연동 템플릿의 `ScNotification`을 `PluginRoot`가 옮겨 담은 값 객체다. 종류는 `TextChanged`, `VerticalScroll`, `BufferActivated`, `FileSaved`, `FileRenamed`, `DarkModeChanged`, `Ready`, `Shutdown`이다.
+
+### 5.4 Page UI Checklist
+
+#### 도킹 패널: 미리보기 탭
+
+- [ ] 탭 바: "미리보기", "채팅" 두 탭. AI가 꺼져 있으면 탭 바 전체가 보이지 않는다
+- [ ] 본문 영역: 렌더링된 Markdown. 제목, 목록, 표, 인용, 링크, 이미지, 체크박스 목록
+- [ ] 코드 블록: 언어가 지정되면 하이라이팅 적용
+- [ ] 코드 블록: 언어 라벨 (언어가 지정된 경우만)
+- [ ] 코드 블록: "복사" 버튼. 마우스를 올리면 보이고, 클릭하면 1.5초간 "복사됨"
+- [ ] 안내 화면: 확장자 필터로 제외된 파일일 때 현재 파일 이름과 설정된 확장자를 보여준다
+- [ ] 링크: 클릭하면 기본 브라우저에서 열린다. 패널 안에서 이동하지 않는다
+- [ ] 테마: 라이트와 다크. Notepad++ 다크모드를 따라간다
+
+#### 도킹 패널: 채팅 탭 (1단계)
+
+- [ ] "준비 중" 문구
+
+#### 도킹 패널: 런타임 없음 화면
+
+- [ ] WebView2 런타임이 없다는 안내문 (WinForms 라벨)
+- [ ] 런타임 내려받기 페이지를 여는 링크
+
+#### 플러그인 메뉴
+
+- [ ] 미리보기 열기/닫기 (열려 있으면 체크)
+- [ ] 채팅 열기 (AI가 켜져 있을 때만)
+- [ ] 스크롤 동기화 (체크)
+- [ ] HTML로 내보내기
+- [ ] PDF로 내보내기
+- [ ] HTML로 클립보드에 복사
+- [ ] 설정
+- [ ] 정보 (플러그인 이름, 버전, 원본과 라이브러리 라이선스 고지)
+
+#### 설정 창
+
+- [ ] 일반: 테마 선택 (3개), 스크롤 동기화, 확장자 입력, 새 문서 포함, 사용자 CSS
+- [ ] 내보내기: PDF 방향 (2개), 용지 (5개), 여백 4개, 내보낸 뒤 열기 2개
+- [ ] AI: AI 기능 사용 체크박스
+- [ ] 확인을 누르면 저장하고 즉시 반영한다. 취소하면 바뀌지 않는다
+
+---
+
+## 6. Error Handling
+
+### 6.1 실패 상황과 처리
+
+| 상황 | 처리 | 사용자에게 보이는 것 |
+|------|------|----------------------|
+| export 진입점에서 예외 | `SafeCall`이 잡아 로그에 남긴다. Notepad++로 예외를 넘기지 않는다 | 없음 |
+| WebView2 런타임 없음 | `GetAvailableBrowserVersionString` 실패를 잡는다 | 패널에 안내문과 내려받기 링크 |
+| WebView2 초기화 실패 (권한, 손상) | 로그에 남기고 패널에 오류 요약을 보여준다 | 안내문과 로그 파일 경로 |
+| WebView2 프로세스 종료 (`ProcessFailed`) | 컨트롤을 다시 만들고 현재 문서를 다시 렌더링한다. 연속 3회 실패하면 멈춘다 | 잠깐 빈 화면, 또는 안내문 |
+| 의존 DLL 로드 실패 | `AssemblyLoader`가 로그에 남긴다 | 메뉴는 보이지만 패널을 열면 안내문 |
+| Markdown 변환 예외 | `viewer.notice`(`error`)를 보낸다 | "이 문서를 렌더링하지 못했습니다" |
+| 설정 파일 손상 | 기본값으로 시작하고 `.bak`으로 옮긴다 | 없음 (로그) |
+| 내보내기 실패 (쓰기 권한 등) | 메시지 상자로 원인을 알린다 | 메시지 상자 |
+| 웹 쪽 스크립트 오류 | `app.error`로 호스트에 보낸다 | 없음 (로그) |
+| 알 수 없는 메시지 type | 로그에 남기고 무시한다 | 없음 |
+
+### 6.2 스레드 규칙
+
+- Notepad++는 WinForms 메시지 루프(`Application.Run`)를 돌리지 않는다. `await` 뒤에 UI 스레드로 돌아온다고 가정하지 않는다. UI 스레드로 돌아와야 하는 작업은 `DockPanelForm.BeginInvoke`로 명시해서 넘긴다.
+- `CoreWebView2`의 모든 호출은 UI 스레드에서 한다.
+- Scintilla 호출(`GetText` 등)은 UI 스레드에서 한다.
+- Markdown 변환, 설정 저장, 로그 쓰기는 UI 스레드 밖에서 한다.
+- UI 스레드에서 `.Result`나 `.Wait()`로 비동기 작업을 기다리지 않는다.
+
+### 6.3 로그
+
+- `plugin.log`에 시각, 수준, 메시지, 예외를 한 줄씩 남긴다.
+- 문서 본문과 클립보드 내용은 남기지 않는다. 파일 경로는 남긴다.
+
+---
+
+## 7. Security Considerations
+
+Markdown 문서에는 임의의 HTML이 들어갈 수 있고, WebView2 안의 스크립트는 호스트로 메시지를 보낼 수 있다. 2단계에서 호스트가 에디터 수정과 AI 호출을 처리하게 되므로, 문서 안의 스크립트가 실행되지 않게 1단계부터 막는다.
+
+- [ ] **CSP**: `index.html`에 `default-src 'none'; script-src https://app.aimdpp.example; style-src https://app.aimdpp.example 'unsafe-inline'; img-src https://doc.aimdpp.example https: data:; font-src https://app.aimdpp.example`를 둔다. 인라인 스크립트와 `onerror` 같은 이벤트 특성이 실행되지 않는다
+- [ ] **탐색 차단**: `NavigationStarting`에서 `https://app.aimdpp.example/index.html` 이외의 이동을 취소한다. `NewWindowRequested`도 취소한다
+- [ ] **링크**: `viewer.openLink`는 `http`, `https`, `mailto`만 연다. `file:`과 그 밖의 스킴은 무시한다
+- [ ] **문서 이미지 응답**: 이미지 확장자만 응답한다. 요청 경로를 정규화한 뒤 파일이 실제로 있는지 확인한다
+- [ ] **메시지 출처 확인**: `WebMessageReceived`에서 `Source`가 `https://app.aimdpp.example`인지 확인한다
+- [ ] **WebView2 설정**: 기본 컨텍스트 메뉴, 상태 표시줄, 확대/축소 컨트롤, 자동 완성, 암호 저장을 끈다. DevTools는 `DevToolsEnabled` 설정이 켜진 경우만 허용한다
+- [ ] **네트워크**: 플러그인 코드는 네트워크 요청을 하지 않는다. 문서가 `https:` 이미지를 가리키면 WebView2가 그 이미지를 요청한다 (원본 플러그인과 같은 동작)
+- [ ] **비밀 정보**: 1단계에는 API 키가 없다. 2단계에서 DPAPI 저장을 추가한다
+
+---
+
+## 8. Test Plan
+
+bkit 템플릿의 L1(API)·L2(Playwright)·L3(E2E) 구분은 웹 서비스 기준이다. 이 프로젝트에는 아래처럼 대응시킨다.
+
+### 8.1 Test Scope
+
+| Type | Target | Tool | Phase |
+|------|--------|------|-------|
+| L1: 단위 테스트 | Notepad++ 없이 도는 C# 로직 | xUnit (`dotnet test`) | Do |
+| L2: UI 동작 확인 | 도킹 패널, 메뉴, 설정 창 | Notepad++에서 수동 확인 (README 체크리스트) | Do |
+| L3: 시나리오 확인 | 원본 대체 여부, 공존, 설치 환경 | Notepad++에서 수동 확인 | Check |
+
+JS는 1단계에서 자동 테스트를 두지 않는다. 로직을 C# 쪽에 두고 JS는 화면 조작만 하도록 얇게 유지한다.
+
+### 8.2 L1: 단위 테스트
+
+| # | 대상 | 테스트 | 기대 결과 |
+|---|------|--------|-----------|
+| 1 | `MessageRouter` | 등록된 type으로 분배 | 해당 핸들러만 한 번 호출 |
+| 2 | `MessageRouter` | 같은 type 중복 등록 | 예외 |
+| 3 | `MessageRouter` | 알 수 없는 type, 깨진 JSON | 예외 없이 무시, 로그 1건 |
+| 4 | `MessageRouter` | 핸들러가 예외를 던짐 | 라우터 밖으로 나가지 않음 |
+| 5 | `MessageRouter` | `app.ready` 전 `Post` | 큐에 쌓였다가 순서대로 전송 |
+| 6 | `MarkdownRenderer` | 언어가 있는 코드 펜스 | `<code class="language-sql">` |
+| 7 | `MarkdownRenderer` | 최상위 블록 | 블록마다 올바른 `data-line` |
+| 8 | `MarkdownRenderer` | 표, 체크박스 목록, 각주 | 원본과 같은 확장이 적용된 HTML |
+| 9 | `MarkdownRenderer` | 빈 문자열, null | 빈 HTML, 예외 없음 |
+| 10 | `ExtensionFilter` | 필터 `md`, 파일 `a.cmd` | 제외 |
+| 11 | `ExtensionFilter` | 필터 비어 있음 | 모든 파일 포함 |
+| 12 | `ExtensionFilter` | 저장 전 문서, `IncludeNewFiles` 참/거짓 | 설정대로 |
+| 13 | `ExtensionFilter` | 대소문자, 공백, 앞에 점이 붙은 입력 (`.MD, markdown`) | 정규화 후 일치 |
+| 14 | `ScrollSync` | 첫 줄, 마지막 줄, 줄 수 0 | 비율 0, 1, 0. 0으로 나누지 않음 |
+| 15 | `RenderScheduler` | 연속 변경 5회 | 렌더링 1회 |
+| 16 | `RenderScheduler` | 늦게 끝난 이전 순번 결과 | 버려짐 |
+| 17 | `JsonSettingsStore` | 저장 후 읽기 | 모든 값 일치 |
+| 18 | `JsonSettingsStore` | 파일 없음, 깨진 JSON | 기본값, `.bak` 생성 |
+| 19 | `JsonSettingsStore` | 알 수 없는 필드가 있는 JSON | 무시하고 읽음 |
+| 20 | `CfHtml` | 한글이 든 HTML | 헤더의 오프셋이 UTF-8 바이트 기준으로 맞음 |
+| 21 | `HtmlExporter` | 본문과 CSS 조립 | 단일 파일, 외부 참조 없음, `no-export` 요소 없음 |
+| 22 | `PdfExporter` | 설정 → 인쇄 설정 변환 | 용지 크기와 여백이 인치로 맞게 변환됨 |
+| 23 | `DocResourceHandler` | `../img/a.png`, 이미지가 아닌 확장자, 없는 파일 | 응답, 404, 404 |
+| 24 | `ArchitectureTests` | `Viewer/` 소스의 `using` | `Chat`, `Core`, `Infrastructure.Npp` 없음 |
+| 25 | `ArchitectureTests` | `Chat/` 소스의 `using` | `Viewer` 없음 |
+| 26 | `ArchitectureTests` | `Core` 어셈블리 참조 | `System.Windows.Forms`, WebView2 없음 |
+
+테스트 프로젝트가 export 처리된 DLL을 참조하지 못하면, 플러그인 프로젝트의 소스 파일을 링크로 포함해 컴파일한다. M0에서 확인한다.
+
+### 8.3 L2: UI 동작 확인
+
+| # | 위치 | 동작 | 기대 결과 |
+|---|------|------|-----------|
+| 1 | 메뉴 | 미리보기 열기/닫기 | 패널이 뜨고 메뉴에 체크. 다시 누르면 닫히고 체크 해제 |
+| 2 | 패널 | X로 닫기 | 메뉴 체크 해제 |
+| 3 | 패널 | md 파일에서 타이핑 | 깜빡임 없이 본문만 갱신, 스크롤 위치 유지 |
+| 4 | 패널 | 에디터 스크롤 | 뷰어가 같은 내용 위치로 이동 |
+| 5 | 패널 | 다른 문서 탭으로 전환 | 그 문서가 렌더링됨 |
+| 6 | 패널 | 코드 블록에 마우스, 복사 클릭 | "복사됨" 표시, 붙여넣으면 원문과 같음 |
+| 7 | 패널 | 상대경로 이미지(`./a.png`, `../img/b.png`) | 표시됨 |
+| 8 | 패널 | 링크 클릭 | 기본 브라우저에서 열림, 패널은 그대로 |
+| 9 | 패널 | `<img src=x onerror=alert(1)>`이 든 문서 | 경고창이 뜨지 않음 |
+| 10 | 메뉴 | 스크롤 동기화 끄기 | 에디터를 스크롤해도 뷰어가 움직이지 않음 |
+| 11 | 메뉴 | HTML로 내보내기 | 저장한 파일을 브라우저로 열면 하이라이팅 포함, 복사 버튼 없음 |
+| 12 | 메뉴 | PDF로 내보내기 | 용지·방향·여백이 설정대로, 탭 바와 버튼 없음 |
+| 13 | 메뉴 | HTML로 클립보드에 복사 | Word나 메일에 서식과 함께 붙음 |
+| 14 | 설정 | 테마 변경 | 즉시 반영 |
+| 15 | 설정 | 사용자 CSS 입력 | 즉시 반영 |
+| 16 | 설정 | 확장자 `md` 입력 후 txt 파일 열기 | 안내 화면 |
+| 17 | 설정 | AI 기능 사용 켜기 | 탭 바와 "채팅 열기" 메뉴가 나타남. 채팅 탭은 "준비 중" |
+| 18 | 설정 | AI 기능 사용 끄기 | 탭 바와 메뉴 항목이 사라짐 |
+| 19 | Notepad++ | 다크모드 전환 (테마가 "따라가기"일 때) | 뷰어 테마가 따라 바뀜 |
+
+### 8.4 L3: 시나리오 확인
+
+| # | 시나리오 | 절차 | 통과 조건 |
+|---|----------|------|-----------|
+| 1 | 공존 | 원본 MarkdownViewer++와 함께 설치하고 둘 다 연다 | 두 패널이 모두 동작 |
+| 2 | 원본 대체 (SC-01) | 원본을 제거하고 평소 쓰는 md 문서 5개로 미리보기, 스크롤, HTML/PDF 내보내기 | 원본에서 되던 일이 모두 됨 |
+| 3 | 코드 블록 (SC-02) | sql, bash, powershell, json, csharp, python, yaml 코드 블록이 든 문서 | 모두 하이라이팅, 복사 1클릭 |
+| 4 | Program Files 설치 | `C:\Program Files\Notepad++\plugins\`에 설치 후 일반 사용자로 실행 | 권한 오류 없음, UserData가 `%APPDATA%`에 생김 |
+| 5 | 런타임 없음 | WebView2 로더가 런타임을 찾지 못하게 한 상태로 실행 | Notepad++가 정상 동작, 패널에 안내문 |
+| 6 | 오프라인 | 네트워크를 끊고 실행 | 모든 기능 동작, DevTools Network에 외부 요청 0건 |
+| 7 | 큰 문서 | 1MB 이상 md 파일에서 타이핑 | 타이핑이 끊기지 않음 |
+| 8 | 종료 | 패널을 연 채 Notepad++ 종료 후 재실행 | 오류 없음, 설정 유지 |
+| 9 | 순수 뷰어 (SC-04 일부) | AI가 꺼진 기본 상태 | 채팅 관련 UI가 보이지 않음 |
+
+### 8.5 테스트 자료
+
+| 자료 | 내용 |
+|------|------|
+| `tests/samples/basic.md` | 제목, 목록, 표, 인용, 링크, 체크박스, 각주 |
+| `tests/samples/code.md` | 언어별 코드 블록 7종과 언어 없는 블록 |
+| `tests/samples/images.md` | `./`, `../`, `https:` 이미지 |
+| `tests/samples/unsafe.md` | `<script>`, `onerror`, `javascript:` 링크 |
+| `tests/samples/large.md` | 1MB 이상 |
+
+---
+
+## 9. Clean Architecture
+
+### 9.1 Layer Structure
+
+| Layer | Responsibility | Location |
+|-------|----------------|----------|
+| **Presentation** | 화면: 웹 자산, 도킹 폼, 설정 창 | `assets/`, `Infrastructure/Docking/`, `Infrastructure/Settings/SettingsDialog.cs` |
+| **Application** | 기능 흐름: 알림을 받아 렌더링·스크롤·내보내기를 조율 | `Viewer/ViewerModule.cs`, `Viewer/RenderScheduler.cs`, `Chat/ChatModule.cs`, `PluginRoot.cs` |
+| **Domain** | 순수 로직과 값: 변환, 필터, 스크롤 계산, 설정 모델 | `Viewer/MarkdownRenderer.cs`, `ExtensionFilter.cs`, `ScrollSync.cs`, `Export/CfHtml.cs`, `Settings/PluginSettings.cs`, `Abstractions/` |
+| **Infrastructure** | 외부 연동: Notepad++, WebView2, 파일 | `Infrastructure/Npp/`, `NppAdapters/`, `Web/`, `Hosting/`, `Settings/JsonSettingsStore.cs` |
+
+### 9.2 Dependency Rules
+
+```
+PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
+                    │        ChatModule ───┼─▶ Abstractions (INppHost, IEditorGateway, IWebBridge, …)
+                    │                      │            ▲
+                    └─▶ NppAdapters, Web, Settings ─────┘ (구현)
+```
+
+- 모듈은 추상화에만 의존한다. 구현은 `PluginRoot`가 넣어준다.
+- 생성자 주입만 쓴다. DI 컨테이너는 넣지 않는다. 객체가 20개 안팎이라 `PluginRoot`에서 직접 만드는 편이 단순하다.
+
+### 9.3 This Feature's Layer Assignment
+
+§5.3의 Component List에 위치를 적었다.
+
+---
+
+## 10. Coding Convention Reference
+
+### 10.1 Naming Conventions
+
+| Target | Rule | Example |
+|--------|------|---------|
+| 네임스페이스 | `AIMarkdownPlusPlus.{영역}` | `AIMarkdownPlusPlus.Viewer` |
+| 클래스, 메서드, 속성 | PascalCase | `MarkdownRenderer.Render()` |
+| 인터페이스 | `I` 접두어 | `IWebBridge` |
+| 비공개 필드 | `_camelCase` | `_router` |
+| 비동기 메서드 | `Async` 접미어 | `InitializeAsync()` |
+| 메시지 type | `{영역}.{동작}`, 소문자 camelCase | `viewer.copyCode` |
+| JS 파일 | 소문자 | `viewer.js` |
+| CSS 클래스 | kebab-case | `code-toolbar` |
+
+### 10.2 This Feature's Conventions
+
+| Item | Convention Applied |
+|------|-------------------|
+| 연동 템플릿 | `Infrastructure/Npp/` 아래 파일은 고치지 않는다. 필요한 상수(다크모드 메시지 등)는 `NppAdapters/`에 따로 정의한다 |
+| 예외 | export 진입점, 메시지 핸들러, 타이머 콜백, 비동기 작업의 최상위에서 반드시 잡는다. 그 안쪽에서는 빈 `catch`를 쓰지 않는다 |
+| 문자열 | 화면에 보이는 문구는 한국어. 로그는 영어 |
+| JS | 빌드 도구와 npm을 쓰지 않는다. ES 모듈로 나눈 일반 JS다 |
+| 주석 | 설계 근거가 있는 곳에 `// Design Ref: §4.3 — 이유` 형식으로 남긴다 |
+| 커밋 | 한국어 + Conventional Commits 접두어. 모듈 단위로 나눈다 |
+
+### 10.3 설정과 환경
+
+환경 변수는 쓰지 않는다. 모든 설정은 §3.1의 `settings.json`에 있다.
+
+---
+
+## 11. Implementation Guide
+
+### 11.1 File Structure
+
+§2.4 참고.
+
+### 11.2 Implementation Order
+
+1. [ ] upstream 히스토리 병합 (`git merge upstream/master --allow-unrelated-histories`), 작업 브랜치 `feature/phase1-webview2` 생성
+2. [ ] M0 검증: export 방식 확정, 최소 플러그인이 Notepad++에서 로드되고 WebView2가 "hello"를 표시
+3. [ ] 솔루션 골격: Core, NppPlugin, Tests 프로젝트, `build/` 설정, 연동 템플릿 최신본 반입, `.gitignore`, `.editorconfig`
+4. [ ] 호스트 기반: `PluginEntry`, `PluginRoot`, `AssemblyLoader`, `Logger`, 추상화와 어댑터, 설정 저장소
+5. [ ] 웹 기반: `DockPanelForm`, `WebViewHost`, `MessageRouter`, `index.html`, `bridge.js`, `app.js`, 런타임 없음 화면
+6. [ ] 뷰어: `MarkdownRenderer`, `RenderScheduler`, `ViewerModule`, `viewer.js`, 확장자 필터, 문서 이미지
+7. [ ] 코드 블록: highlight.js 번들, 언어 라벨, 복사 버튼
+8. [ ] 스크롤 동기화
+9. [ ] 테마와 사용자 CSS, 다크모드 연동
+10. [ ] 내보내기: HTML, PDF, HTML 클립보드 복사
+11. [ ] 설정 창, 메뉴 전체, 탭 구조와 AI 토글, 정보 창
+12. [ ] 원본 `MarkdownViewerPlusPlus/` 폴더 삭제, 라이선스 고지 정리, README (빌드·설치·수동 테스트 체크리스트), `scripts/install.ps1`
+
+### 11.3 Session Guide
+
+#### Module Map
+
+| Module | Scope Key | Description | 구현 순서 항목 | Estimated Turns |
+|--------|-----------|-------------|:--------------:|:---------------:|
+| M0 검증과 골격 | `module-0` | upstream 병합, export 검증, 솔루션 골격 | 1~3 | 30-40 |
+| 호스트와 웹 기반 | `module-1` | 진입점, 조립, 설정 저장소, 도킹 패널, WebView2 호스트, 라우터 | 4~5 | 40-50 |
+| 뷰어 핵심 | `module-2` | 렌더링, 갱신 예약, 확장자 필터, 문서 이미지, 코드 블록 | 6~7 | 40-50 |
+| 동기화와 테마 | `module-3` | 스크롤 동기화, 테마, 사용자 CSS, 다크모드 | 8~9 | 25-35 |
+| 내보내기와 설정 | `module-4` | 내보내기 3종, 설정 창, 메뉴, 탭과 AI 토글 | 10~11 | 35-45 |
+| 정리 | `module-5` | 원본 폴더 삭제, 라이선스, README, 설치 스크립트 | 12 | 15-20 |
+
+#### Recommended Session Plan
+
+| Session | Phase | Scope | Turns |
+|---------|-------|-------|:-----:|
+| Session 1 | Plan + Design | 전체 (완료) | - |
+| Session 2 | Do | `--scope module-0` | 30-40 |
+| Session 3 | Do | `--scope module-1` | 40-50 |
+| Session 4 | Do | `--scope module-2` | 40-50 |
+| Session 5 | Do | `--scope module-3,module-4` | 60-80 |
+| Session 6 | Do + Check | `--scope module-5`, 이후 `/pdca analyze` | 40-50 |
+
+`module-0`의 M0 검증이 실패하면 §2.5의 다음 후보로 넘어간다. 세 후보가 모두 실패하면 구현을 멈추고 export 방식을 다시 정한다.
+
+---
+
+## 12. 열린 항목
+
+| 항목 | 확인 시점 |
+|------|-----------|
+| export 방식 확정 (§2.5의 세 후보) | module-0 |
+| 최신 연동 템플릿의 출처와 버전, 라이선스(Apache-2.0 예상) 확인 | module-0 |
+| 테스트 프로젝트가 export 처리된 DLL을 참조할 수 있는지 | module-0 |
+| `Markdig.Signed`가 원본 플러그인(Markdig 0.15를 ILMerge로 내장)과 충돌 없이 로드되는지 | module-1 |
+| 도킹 패널 안의 WebView2에서 키 입력과 포커스가 정상인지 (2단계 채팅 입력창에 중요) | module-1 |
+| `.example` 가상 호스트 이름에서 첫 로드 지연이 없는지 | module-1 |
+| 회사 PC의 Notepad++ 버전과 WebView2 런타임 설치 여부 | module-5 이전 |
+
+---
+
+## Version History
+
+| Version | Date | Changes | Author |
+|---------|------|---------|--------|
+| 0.1 | 2026-12-10 | 1단계 설계 초안. Option B(전면 재작성) 선택, 원본 분석과 개발 환경 확인 결과 반영 | tawool83 |
