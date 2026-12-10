@@ -26,7 +26,7 @@ namespace AIMarkdownPlusPlus
     /// </summary>
     internal sealed class PluginRoot
     {
-        /// <summary>이 환경 변수가 1이면 시작 직후 패널을 열고 웹 페이지가 뜨면 Notepad++를 닫는다. scripts/smoke-test.ps1이 쓴다.</summary>
+        /// <summary>이 환경 변수가 1이면 시작 직후 패널을 열고 SmokeProbe의 확인을 마친 뒤 Notepad++를 닫는다. scripts/smoke-test.ps1이 쓴다.</summary>
         private const string SmokeTestVariable = "AIMDPP_SMOKE";
 
         public static readonly PluginRoot Instance = new PluginRoot();
@@ -42,7 +42,7 @@ namespace AIMarkdownPlusPlus
         private DockPanelForm _panel;
         private WebViewHost _webHost;
         private ViewerModule _viewer;
-        private IUiTimer _smokeTimer;
+        private SmokeProbe _smokeProbe;
         private string _lastTheme;
 
         private PluginRoot()
@@ -72,12 +72,20 @@ namespace AIMarkdownPlusPlus
             _router.On("app.tabChanged", OnTabChanged);
             _router.On("app.error", OnWebError);
 
+            var editor = new EditorGateway();
             var context = new ModuleContext(
-                _host, new EditorGateway(), _router, _settings,
+                _host, editor, _router, _settings,
                 new ClipboardService(), new DialogService(), _ui);
 
             _viewer = new ViewerModule();
-            _viewer.Rendered += OnViewerRendered;
+            if (IsSmokeTest)
+            {
+                _smokeProbe = new SmokeProbe(
+                    _ui, editor,
+                    () => _webHost != null ? _webHost.Core : null,
+                    () => _settings.Current.SyncScroll);
+                _viewer.Rendered += _smokeProbe.OnViewerRendered;
+            }
             _modules.Add(_viewer);
             _modules.Add(new ChatModule());
             foreach (IFeatureModule module in _modules)
@@ -248,31 +256,6 @@ namespace AIMarkdownPlusPlus
             Logger.Info("Web initialized: theme=" + (string)payload["theme"] +
                         ", aiEnabled=" + (string)payload["aiEnabled"] +
                         ", activeTab=" + (string)payload["activeTab"]);
-        }
-
-        /// <summary>웹이 본문을 그렸다. smoke test는 코드 블록이 하이라이팅됐는지까지 보고 끝낸다.</summary>
-        private void OnViewerRendered(JObject payload)
-        {
-            int codeBlocks = (int?)payload["codeBlocks"] ?? 0;
-            int highlighted = (int?)payload["highlighted"] ?? 0;
-            int images = (int?)payload["images"] ?? 0;
-
-            if (!IsSmokeTest || _smokeTimer != null) return;
-
-            Logger.Info("Viewer rendered: seq=" + (string)payload["seq"] +
-                        ", blocks=" + (string)payload["blocks"] +
-                        ", codeBlocks=" + codeBlocks +
-                        ", highlighted=" + highlighted +
-                        ", images=" + images);
-
-            // 이미지 로드 실패는 조금 뒤에 따로 보고되므로 잠깐 기다렸다가 닫는다.
-            bool ok = codeBlocks > 0 && highlighted > 0;
-            _smokeTimer = _ui.CreateTimer();
-            _smokeTimer.Start(1500, () =>
-            {
-                Logger.Info(ok ? "SMOKE PASS" : "SMOKE FAIL: no highlighted code block");
-                NppSession.RequestClose();
-            });
         }
 
         private void OnTabChanged(JObject payload)

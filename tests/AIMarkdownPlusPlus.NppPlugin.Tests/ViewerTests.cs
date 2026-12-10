@@ -187,7 +187,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
                 () =>
                 {
                     _captures++;
-                    return _text == null ? null : new RenderJob(new DocumentInfo("1", @"C:\a.md"), _text, 0);
+                    return _text == null ? null : new RenderJob(new DocumentInfo("1", @"C:\a.md"), _text);
                 },
                 render ?? (text => { _renders++; return "<p>" + text + "</p>"; }),
                 (job, html, error) =>

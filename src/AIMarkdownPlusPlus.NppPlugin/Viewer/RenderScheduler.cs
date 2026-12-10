@@ -7,11 +7,10 @@ namespace AIMarkdownPlusPlus.Viewer
     /// <summary>렌더링 한 번에 필요한 입력. UI 스레드에서 만든다.</summary>
     public sealed class RenderJob
     {
-        public RenderJob(DocumentInfo document, string text, int firstLine)
+        public RenderJob(DocumentInfo document, string text)
         {
             Document = document;
             Text = text ?? "";
-            FirstLine = firstLine;
         }
 
         /// <summary>스케줄러가 붙이는 순번. 클수록 최신이다.</summary>
@@ -20,9 +19,6 @@ namespace AIMarkdownPlusPlus.Viewer
         public DocumentInfo Document { get; }
 
         public string Text { get; }
-
-        /// <summary>입력을 읽을 때 에디터 맨 위에 보이던 문서 줄.</summary>
-        public int FirstLine { get; }
     }
 
     /// <summary>

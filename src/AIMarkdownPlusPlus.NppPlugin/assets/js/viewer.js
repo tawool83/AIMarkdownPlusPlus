@@ -1,4 +1,4 @@
-// 미리보기 탭: 본문 교체, 코드 블록(하이라이팅·언어 라벨·복사 버튼), 문서 이미지, 링크.
+// 미리보기 탭: 본문 교체, 코드 블록(하이라이팅·언어 라벨·복사 버튼), 문서 이미지, 링크, 스크롤 동기화.
 // Design Ref: §4.3 — 로직은 호스트(C#)에 두고 여기서는 화면 조작만 한다.
 import { on, post } from './bridge.js';
 
@@ -13,6 +13,10 @@ let lastSeq = 0;
 let lastDocKey = null;
 let nextBlockId = 1;
 const copyButtons = new Map();
+
+// 스크롤 동기화: data-line이 붙은 최상위 블록(문서 순서 = 줄 번호 순서)과 마지막으로 받은 위치.
+let anchors = [];
+let lastTarget = null;
 
 /** 문서가 가리키는 로컬 이미지를 호스트가 응답하는 주소로 바꾼다. http(s)와 data 주소는 그대로 둔다. */
 function rewriteImages(root) {
@@ -92,7 +96,65 @@ function watchImages(root) {
     img.addEventListener('error', () => {
       post('viewer.imageFailed', { src: img.dataset.source || img.getAttribute('src') || '' });
     }, { once: true });
+    // 이미지가 뜨면 아래 내용이 밀린다. 맞춰 둔 위치를 다시 잡는다.
+    img.addEventListener('load', () => scrollToTarget(lastTarget), { once: true });
   }
+}
+
+function collectAnchors(root) {
+  const list = [];
+  for (const element of root.querySelectorAll('[data-line]')) {
+    const line = Number(element.dataset.line);
+    if (!Number.isFinite(line)) continue;
+    // 코드 블록은 data-line이 안쪽 요소에 붙어 있다. 위치는 바깥 래퍼로 잰다.
+    list.push({ line, element: element.closest('.code-block') || element });
+  }
+  return list;
+}
+
+/** 스크롤 영역 안에서 요소의 위쪽 위치(px). */
+function topOf(element) {
+  return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+}
+
+/**
+ * 에디터 맨 위의 줄이 뷰어 맨 위에 오게 한다. Design Ref: §4.3 스크롤 동기화
+ * 그 줄을 감싸는 앞뒤 블록을 찾아 사이를 줄 수 비율로 보간한다.
+ * 첫 블록 앞은 문서 시작(0줄, 0px), 마지막 블록 뒤는 문서 끝(lineCount줄, 본문 끝)과 보간한다.
+ */
+function scrollToTarget(target) {
+  if (!target || scroller.hidden) return;
+
+  if (anchors.length === 0) {
+    // 줄 번호를 쓸 수 없으면 비율로 맞춘다.
+    scroller.scrollTop = target.ratio * (scroller.scrollHeight - scroller.clientHeight);
+    return;
+  }
+
+  // line 이하인 마지막 블록을 이분 탐색으로 찾는다. 없으면 -1.
+  let low = 0;
+  let high = anchors.length - 1;
+  let index = -1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (anchors[middle].line <= target.line) {
+      index = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+
+  const before = index >= 0
+    ? { line: anchors[index].line, top: topOf(anchors[index].element) }
+    : { line: 0, top: 0 };
+  const after = index + 1 < anchors.length
+    ? { line: anchors[index + 1].line, top: topOf(anchors[index + 1].element) }
+    : { line: Math.max(target.lineCount || 0, before.line + 1), top: scroller.scrollHeight };
+
+  const span = after.line - before.line;
+  const fraction = span > 0 ? Math.min((target.line - before.line) / span, 1) : 0;
+  scroller.scrollTop = before.top + fraction * (after.top - before.top);
 }
 
 on('viewer.render', (payload) => {
@@ -108,16 +170,26 @@ on('viewer.render', (payload) => {
   copyButtons.clear();
   const code = enhanceCodeBlocks(fragment);
   watchImages(fragment);
-  const blocks = fragment.querySelectorAll('[data-line]').length;
+  const newAnchors = collectAnchors(fragment);
+  const blocks = newAnchors.length;
 
   const sameDocument = payload.docKey === lastDocKey;
   const scrollTop = scroller.scrollTop;
 
   content.classList.remove('notice');
   content.replaceChildren(fragment);
+  anchors = newAnchors;
+  // 스크롤 동기화가 꺼져 있으면 scroll이 오지 않는다.
+  lastTarget = payload.scroll || null;
 
-  // 같은 문서를 고치는 중이면 보던 위치를 지킨다. 다른 문서면 맨 위에서 시작한다.
-  scroller.scrollTop = sameDocument ? scrollTop : 0;
+  // 같은 문서를 고치는 중이면 보던 위치를 지킨다.
+  // 다른 문서면 에디터가 보고 있는 줄로 가고, 동기화가 꺼져 있으면 맨 위에서 시작한다.
+  if (sameDocument) {
+    scroller.scrollTop = scrollTop;
+  } else {
+    scroller.scrollTop = 0;
+    scrollToTarget(lastTarget);
+  }
   lastDocKey = payload.docKey;
 
   post('viewer.rendered', {
@@ -138,8 +210,15 @@ on('viewer.notice', (payload) => {
   content.replaceChildren(message);
 
   copyButtons.clear();
+  anchors = [];
+  lastTarget = null;
   lastDocKey = null;
   scroller.scrollTop = 0;
+});
+
+on('viewer.scrollTo', (payload) => {
+  lastTarget = payload;
+  scrollToTarget(payload);
 });
 
 on('viewer.codeCopied', (payload) => {

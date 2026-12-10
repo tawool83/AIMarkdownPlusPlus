@@ -7,10 +7,14 @@
 
   Copies dist\AIMarkdownPlusPlus into <NppDir>\plugins, starts Notepad++ with AIMDPP_SMOKE=1
   and waits for the plugin to log "SMOKE PASS". In that mode the plugin opens its panel on
-  startup, waits for the bundled web page to report app.ready, then closes Notepad++.
+  startup, renders the sample, scrolls the editor, reads the state of the web page and
+  then closes Notepad++ (see SmokeProbe.cs).
 
   One run verifies: native exports, dependency loading from the plugin folder,
-  the WebView2 control inside the docking panel, and the host <-> web message channel.
+  the WebView2 control inside the docking panel, the host <-> web message channel,
+  Markdown rendering with highlighting and document images, and scroll sync.
+
+  The plugin starts from default settings unless -SettingsJson is given.
 
   Use a portable Notepad++ (one that has doLocalConf.xml) so that the installed
   Notepad++ and its settings are left alone.
@@ -20,12 +24,22 @@
 .EXAMPLE
   dotnet build AIMarkdownPlusPlus.sln -c Release
   .\scripts\smoke-test.ps1 -NppDir C:\tools\npp.8.5.7.portable.x64
+
+.EXAMPLE
+  # Dark theme and user CSS: the probe line in the log must show both.
+  .\scripts\smoke-test.ps1 -NppDir C:\tools\npp `
+      -SettingsJson '{"Theme":"Dark","CustomCss":"#content{letter-spacing:3px}"}' `
+      -Expect 'theme=dark, background=rgb\(30, 30, 30\), letterSpacing=3px'
 #>
 param(
     [Parameter(Mandatory)] [string] $NppDir,
     [int] $TimeoutSeconds = 60,
     # Markdown document to open. Defaults to tests\samples\sub\smoke.md.
-    [string] $Sample
+    [string] $Sample,
+    # Content for the plugin's settings.json. Without it the plugin starts from defaults.
+    [string] $SettingsJson,
+    # Regular expression that some line of the log must match, on top of the usual checks.
+    [string] $Expect
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,6 +63,14 @@ Copy-Item $dist $target -Recurse
 
 $log = Join-Path $NppDir "plugins\Config\$pluginName\plugin.log"
 if (Test-Path $log) { Remove-Item $log -Force }
+
+$configDir = Split-Path $log -Parent
+$settingsFile = Join-Path $configDir 'settings.json'
+if (Test-Path $settingsFile) { Remove-Item $settingsFile -Force }
+if ($SettingsJson) {
+    $null = New-Item -ItemType Directory -Force $configDir
+    [System.IO.File]::WriteAllText($settingsFile, $SettingsJson, (New-Object System.Text.UTF8Encoding($false)))
+}
 
 $env:AIMDPP_SMOKE = '1'
 try {
@@ -82,6 +104,14 @@ if ($passed -and (Select-String -Path $log -Pattern ' (ERROR|WARN) ' -Quiet)) {
     Write-Host 'The log contains errors or warnings.'
     $passed = $false
 }
+
+if ($passed -and $Expect -and -not (Select-String -Path $log -Pattern $Expect -Quiet)) {
+    Write-Host "No log line matches: $Expect"
+    $passed = $false
+}
+
+# Leave no settings behind for the next run or for manual use of this Notepad++.
+if ($SettingsJson -and (Test-Path $settingsFile)) { Remove-Item $settingsFile -Force }
 
 if ($passed) {
     Write-Host 'SMOKE TEST PASSED'

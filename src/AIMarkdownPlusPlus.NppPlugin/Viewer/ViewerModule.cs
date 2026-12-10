@@ -12,7 +12,7 @@ namespace AIMarkdownPlusPlus.Viewer
     ///
     /// Notepad++ 알림을 받아 렌더링을 예약하고 결과를 웹으로 보낸다.
     /// 코드 복사와 링크 열기 요청을 처리한다.
-    /// 스크롤 동기화와 내보내기는 module-3, module-4에서 들어온다.
+    /// 에디터가 스크롤되면 뷰어를 같은 줄로 옮긴다. 내보내기는 module-4에서 들어온다.
     /// </summary>
     public sealed class ViewerModule : IFeatureModule
     {
@@ -21,12 +21,28 @@ namespace AIMarkdownPlusPlus.Viewer
         private const long LargeDocumentBytes = 1024 * 1024;
 
         private readonly MarkdownRenderer _renderer = new MarkdownRenderer();
+        private readonly Action<Action> _runBackground;
         private ModuleContext _context;
         private RenderScheduler _scheduler;
         private bool _panelVisible;
         private string _lastDocKey;
         private string _lastHtml;
         private string _lastNotice;
+
+        // 화면의 본문이 현재 문서의 것이 아닌 동안(문서 전환 직후, 안내 화면)에는 스크롤을 보내지 않는다.
+        private bool _scrollSuspended = true;
+        private int _lastScrollLine = -1;
+
+        public ViewerModule()
+            : this(null)
+        {
+        }
+
+        /// <param name="runBackground">변환을 돌릴 실행기. 테스트에서 바꿔 끼운다.</param>
+        internal ViewerModule(Action<Action> runBackground)
+        {
+            _runBackground = runBackground;
+        }
 
         public string Name => "viewer";
 
@@ -37,7 +53,7 @@ namespace AIMarkdownPlusPlus.Viewer
         {
             _context = context;
             _scheduler = new RenderScheduler(
-                context.Ui.CreateTimer(), context.Ui, Capture, _renderer.Render, Deliver);
+                context.Ui.CreateTimer(), context.Ui, Capture, _renderer.Render, Deliver, _runBackground);
 
             context.Web.On("viewer.copyCode", OnCopyCode);
             context.Web.On("viewer.openLink", OnOpenLink);
@@ -57,7 +73,16 @@ namespace AIMarkdownPlusPlus.Viewer
                     _scheduler.Request(large ? LargeDocumentDebounceMs : DebounceMs);
                     break;
 
+                case NppNotificationKind.VerticalScroll:
+                    PostScroll(false);
+                    break;
+
                 case NppNotificationKind.BufferActivated:
+                    // 새 문서의 본문이 그려질 때까지는 이전 문서의 본문이 화면에 있다.
+                    _scrollSuspended = true;
+                    RenderNow(true);
+                    break;
+
                 case NppNotificationKind.FileSaved:
                 case NppNotificationKind.FileRenamed:
                     // 문서가 바뀌었거나 이름(확장자, 폴더)이 바뀌었다. 필터와 이미지 기준 폴더가 달라질 수 있다.
@@ -72,7 +97,11 @@ namespace AIMarkdownPlusPlus.Viewer
             if (visible)
             {
                 // 웹이 아직 준비되지 않았으면 OnWebReady에서 렌더링한다. 여기서도 하면 두 번 그리게 된다.
-                if (_context.Web.IsReady) RenderNow(true);
+                if (!_context.Web.IsReady) return;
+
+                RenderNow(true);
+                // 패널이 닫혀 있는 동안 에디터가 스크롤됐을 수 있다.
+                PostScroll(true);
             }
             else
             {
@@ -88,8 +117,12 @@ namespace AIMarkdownPlusPlus.Viewer
 
         public void OnSettingsChanged(PluginSettings settings)
         {
-            // 확장자 필터가 바뀌었을 수 있다.
-            if (_panelVisible) RenderNow(true);
+            // 확장자 필터가 바뀌었을 수 있다. 본문은 같은 문서면 보던 위치를 지키므로,
+            // 스크롤 동기화가 방금 켜진 경우를 위해 현재 위치를 따로 보낸다.
+            if (!_panelVisible) return;
+
+            RenderNow(true);
+            PostScroll(true);
         }
 
         public void Shutdown()
@@ -124,7 +157,7 @@ namespace AIMarkdownPlusPlus.Viewer
                 return null;
             }
 
-            return new RenderJob(document, _context.Editor.GetText(), _context.Editor.GetFirstVisibleDocLine());
+            return new RenderJob(document, _context.Editor.GetText());
         }
 
         /// <summary>UI 스레드에서 변환 결과를 받는다.</summary>
@@ -138,19 +171,61 @@ namespace AIMarkdownPlusPlus.Viewer
             }
 
             string docKey = job.Document.BufferId;
+            _scrollSuspended = false;
             if (docKey == _lastDocKey && html == _lastHtml) return;
 
             _lastDocKey = docKey;
             _lastHtml = html;
             _lastNotice = null;
 
+            // 다른 문서로 바뀌었으면 웹이 본문을 붙이면서 바로 이 위치로 간다.
+            // 지금 에디터에 보이는 문서가 이 결과의 문서다 (아니면 순번이 밀려 여기까지 오지 않는다).
+            object scroll = null;
+            if (_context.Settings.Current.SyncScroll)
+            {
+                ScrollTarget target = CurrentScrollTarget();
+                _lastScrollLine = target.Line;
+                scroll = ScrollPayload(target);
+            }
+
             _context.Web.Post("viewer.render", new
             {
                 html,
                 seq = job.Seq,
                 docKey,
-                firstLine = job.FirstLine,
+                scroll,
             });
+        }
+
+        // ── 스크롤 동기화 ────────────────────────────────────────────────────
+
+        /// <summary>
+        /// Design Ref: §4.3 스크롤 동기화 — 에디터 → 뷰어 한쪽 방향.
+        /// 에디터를 스크롤할 때마다 불리므로 줄이 그대로면 보내지 않는다.
+        /// </summary>
+        /// <param name="force">줄이 직전과 같아도 보낸다.</param>
+        private void PostScroll(bool force)
+        {
+            if (_scrollSuspended || !_context.Web.IsReady) return;
+            if (!_context.Settings.Current.SyncScroll) return;
+
+            ScrollTarget target = CurrentScrollTarget();
+            if (!force && target.Line == _lastScrollLine) return;
+
+            _lastScrollLine = target.Line;
+            _context.Web.Post("viewer.scrollTo", ScrollPayload(target));
+        }
+
+        private ScrollTarget CurrentScrollTarget()
+        {
+            IEditorGateway editor = _context.Editor;
+            return ScrollSync.Compute(
+                editor.GetFirstVisibleDocLine(), editor.GetLineCount(), editor.GetLinesOnScreen());
+        }
+
+        private static object ScrollPayload(ScrollTarget target)
+        {
+            return new { line = target.Line, ratio = target.Ratio, lineCount = target.LineCount };
         }
 
         private void PostNotice(string kind, string text)
@@ -161,6 +236,7 @@ namespace AIMarkdownPlusPlus.Viewer
             _lastNotice = key;
             _lastHtml = null;
             _lastDocKey = null;
+            _scrollSuspended = true;
             _context.Web.Post("viewer.notice", new { kind, text });
         }
 

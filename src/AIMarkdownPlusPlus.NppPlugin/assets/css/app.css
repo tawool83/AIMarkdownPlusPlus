@@ -1,5 +1,5 @@
 /* 앱 틀: 색 변수, 탭 바, 탭 패널.
-   본문(Markdown) 스타일과 highlight.js 테마는 module-2, module-3에서 추가한다. */
+   테마는 <html data-theme>에 따라 아래 변수만 바뀐다. 본문 스타일은 markdown.css에 있다. */
 
 :root {
   --bg: #ffffff;
