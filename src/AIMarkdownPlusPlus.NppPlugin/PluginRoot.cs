@@ -233,9 +233,18 @@ namespace AIMarkdownPlusPlus
         /// </summary>
         public void OnNotification(ScNotification notification)
         {
-            if (_startupError != null) return;
-
             uint code = notification.Header.Code;
+            if (_startupError != null)
+            {
+                // 시작에 실패했으면 알림을 처리할 모듈이 없다. 쓸 수 없는 "채팅 열기"만 메뉴에서 뺀다.
+                if (code == (uint)NppMsg.NPPN_READY)
+                {
+                    SafeCall.Run("PluginRoot.HideChatCommand", () =>
+                        PluginMenu.SetCommandVisible(_openChatCommand, _togglePanelCommand, false));
+                }
+                return;
+            }
+
             NppNotification normalized;
 
             if (code == (uint)SciMsg.SCN_MODIFIED)

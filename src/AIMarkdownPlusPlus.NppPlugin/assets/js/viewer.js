@@ -34,15 +34,17 @@ function rewriteImages(root, allowRemote) {
     if (/^(https?:)?\/\//i.test(src)) {
       if (allowRemote) continue;
 
-      img.dataset.source = src;
-      img.dataset.blocked = 'remote';
+      // 내보낼 때 문서에 적힌 그대로 되돌릴 수 있게 바꾸는 특성의 원래 값을 보관한다 (없던 것은 null).
+      img.dataset.blocked = JSON.stringify({
+        src,
+        srcset: img.getAttribute('srcset'),
+        title: img.getAttribute('title'),
+        alt: img.getAttribute('alt'),
+      });
       img.removeAttribute('src');
       img.removeAttribute('srcset');
       img.title = '원격 이미지는 설정에서 "원격 이미지 표시"를 켜야 보입니다: ' + src;
-      if (!img.getAttribute('alt')) {
-        img.dataset.altAdded = 'true';
-        img.alt = '원격 이미지 (표시 안 함)';
-      }
+      if (!img.getAttribute('alt')) img.alt = '원격 이미지 (표시 안 함)';
       continue;
     }
 
@@ -188,6 +190,11 @@ on('viewer.render', (payload) => {
   template.innerHTML = payload.html;
   const fragment = template.content;
 
+  // 본문에 있을 이유가 없고 페이지 전체에 영향을 주는 요소는 뺀다. Design Ref: §7 네트워크
+  // link(preconnect, dns-prefetch 등)는 CSP와 요청 가로채기를 거치지 않고 외부 연결을 열 수 있고,
+  // meta refresh는 패널을 계속 다시 로드하게 만들 수 있다.
+  for (const element of fragment.querySelectorAll('link, meta, base')) element.remove();
+
   const images = rewriteImages(fragment, payload.remoteImages === true);
   copyButtons.clear();
   const code = enhanceCodeBlocks(fragment);
@@ -267,14 +274,14 @@ window.AimdppExport = {
     for (const img of clone.querySelectorAll('img[data-source]')) {
       img.setAttribute('src', img.dataset.source);
       img.removeAttribute('data-source');
-      // 화면에서 막아 둔 원격 이미지도 내보낸 파일에는 문서에 적힌 그대로 남긴다.
-      if (img.dataset.blocked) {
-        img.removeAttribute('data-blocked');
-        img.removeAttribute('title');
-        if (img.dataset.altAdded) {
-          img.removeAttribute('data-alt-added');
-          img.removeAttribute('alt');
-        }
+    }
+    // 화면에서 막아 둔 원격 이미지도 내보낸 파일에는 문서에 적힌 그대로 남긴다.
+    for (const img of clone.querySelectorAll('img[data-blocked]')) {
+      const original = JSON.parse(img.dataset.blocked);
+      img.removeAttribute('data-blocked');
+      for (const name of ['src', 'srcset', 'title', 'alt']) {
+        if (original[name] === null) img.removeAttribute(name);
+        else img.setAttribute(name, original[name]);
       }
     }
     for (const element of clone.querySelectorAll('[data-line]')) element.removeAttribute('data-line');

@@ -81,8 +81,16 @@ namespace AIMarkdownPlusPlus.Infrastructure.Hosting
                     // Design Ref: §3.2 — 1MB를 넘으면 넘긴다. 오래 켜 둔 세션에서도 커지지 않게 쓸 때마다 본다.
                     if (_size >= MaxBytes)
                     {
-                        RotateIfNeeded();
+                        // 넘기지 못해도(다른 프로그램이 파일을 열고 있을 때) 쓰기는 계속하고, 다음 1MB 뒤에 다시 해 본다.
                         _size = 0;
+                        try
+                        {
+                            RotateIfNeeded();
+                        }
+                        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                        {
+                            line.Insert(0, "(log rotation failed: " + ex.Message + ") ");
+                        }
                     }
 
                     string text = line.Append(Environment.NewLine).ToString();

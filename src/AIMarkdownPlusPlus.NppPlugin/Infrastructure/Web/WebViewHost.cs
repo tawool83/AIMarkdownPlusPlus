@@ -286,31 +286,43 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
             CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Deferral deferral,
             CoreWebView2Environment environment, string directory, string uri)
         {
+            DocImage image = null;
             try
             {
-                DocImage image = await Task.Run(() => ReadDocumentImage(directory, uri));
-                if (_disposed) return;
-
-                e.Response = image != null
-                    ? environment.CreateWebResourceResponse(
-                        new MemoryStream(image.Content), 200, "OK",
-                        "Content-Type: " + image.ContentType + "\r\nCache-Control: no-store")
-                    : environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+                image = await Task.Run(() => ReadDocumentImage(directory, uri)).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                Logger.Error("Responding to a document image request failed", ex);
+                Logger.Error("Reading a document image failed", ex);
             }
-            finally
+
+            // Design Ref: §6.2 — CoreWebView2 객체는 UI 스레드에서만 만진다. 명시해서 넘긴다.
+            Action respond = () => SafeCall.Run("WebViewHost.RespondWithDocumentImage", () =>
             {
                 try
                 {
+                    if (_disposed) return;
+
+                    e.Response = image != null
+                        ? environment.CreateWebResourceResponse(
+                            new MemoryStream(image.Content), 200, "OK",
+                            "Content-Type: " + image.ContentType + "\r\nCache-Control: no-store")
+                        : environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+                }
+                finally
+                {
                     deferral.Complete();
                 }
-                catch (Exception ex)
-                {
-                    Logger.Error("Completing a document image request failed", ex);
-                }
+            });
+
+            try
+            {
+                _parent.BeginInvoke(respond);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is ObjectDisposedException)
+            {
+                // 패널이 이미 닫혔다. 응답을 받을 페이지도 없다.
+                Logger.Warn("A document image request was dropped because the panel is gone");
             }
         }
 
