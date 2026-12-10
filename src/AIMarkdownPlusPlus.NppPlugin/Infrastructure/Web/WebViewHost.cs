@@ -24,20 +24,29 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
     ///
     /// Design Ref: §1.3 — WebView2 런타임이 없어도 Notepad++는 죽지 않고 안내문만 보여준다.
     /// Design Ref: §4.3 — 자산은 가상 호스트에 폴더를 매핑해 제공한다. 외부 네트워크를 쓰지 않는다.
+    /// Design Ref: §6.1 — WebView2 프로세스가 죽으면 다시 띄운다. 연속 3회 실패하면 멈춘다.
     /// Design Ref: §7 — 번들 페이지 밖으로의 이동과 새 창을 막는다.
+    ///
+    /// UI 스레드에서만 쓴다.
     /// </summary>
     internal sealed class WebViewHost : IDisposable
     {
         private const string RuntimeDownloadUrl = "https://developer.microsoft.com/microsoft-edge/webview2/";
+        private const int MaxConsecutiveFailures = 3;
 
         private readonly Control _parent;
         private readonly string _userDataFolder;
+        private readonly Func<bool> _devToolsEnabled;
         private WebView2 _web;
+        private int _consecutiveFailures;
+        private bool _disposed;
 
-        public WebViewHost(Control parent, string userDataFolder)
+        /// <param name="devToolsEnabled">DevTools를 허용할지. 페이지를 띄울 때마다 다시 묻는다.</param>
+        public WebViewHost(Control parent, string userDataFolder, Func<bool> devToolsEnabled)
         {
             _parent = parent;
             _userDataFolder = userDataFolder;
+            _devToolsEnabled = devToolsEnabled ?? (() => false);
         }
 
         public WebViewState State { get; private set; } = WebViewState.NotStarted;
@@ -46,16 +55,21 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
 
         public static string IndexUrl => AppOrigin + "/index.html";
 
-        /// <summary>웹에서 보낸 메시지(JSON 문자열). UI 스레드에서 발생한다.</summary>
+        /// <summary>WebView2 코어. 준비되지 않았으면 null. 내보내기(PDF, 스크립트 실행)에 쓴다.</summary>
+        public CoreWebView2 Core => State == WebViewState.Ready && _web != null ? _web.CoreWebView2 : null;
+
+        /// <summary>웹에서 보낸 메시지(JSON 문자열).</summary>
         public event Action<string> MessageReceived;
 
+        /// <summary>번들 페이지를 (다시) 로드하기 시작했다. 이전 페이지의 상태는 사라진다.</summary>
+        public event Action PageLoading;
+
         /// <summary>
-        /// WebView2를 초기화한다. UI 스레드에서 호출해야 한다.
-        /// 실패해도 예외를 던지지 않고 State에 결과를 남기며 패널에 안내문을 보여준다.
+        /// WebView2를 초기화한다. 실패해도 예외를 던지지 않고 State에 결과를 남기며 패널에 안내문을 보여준다.
         /// </summary>
         public async Task InitializeAsync()
         {
-            if (State != WebViewState.NotStarted) return;
+            if (_disposed || State != WebViewState.NotStarted) return;
             State = WebViewState.Initializing;
 
             // Notepad++는 WinForms 메시지 루프(Application.Run)를 돌리지 않는다.
@@ -88,10 +102,13 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                 Directory.CreateDirectory(_userDataFolder);
                 CoreWebView2Environment environment =
                     await CoreWebView2Environment.CreateAsync(null, _userDataFolder, null);
+                if (_disposed) return;
 
                 _web = new WebView2 { Dock = DockStyle.Fill };
+                _parent.Controls.Clear();
                 _parent.Controls.Add(_web);
                 await _web.EnsureCoreWebView2Async(environment);
+                if (_disposed) return;
 
                 CoreWebView2 core = _web.CoreWebView2;
                 core.SetVirtualHostNameToFolderMapping(
@@ -99,7 +116,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
 
                 CoreWebView2Settings settings = core.Settings;
                 settings.AreDefaultContextMenusEnabled = false;
-                settings.AreDevToolsEnabled = false;
+                settings.AreDevToolsEnabled = _devToolsEnabled();
                 settings.IsStatusBarEnabled = false;
                 settings.IsZoomControlEnabled = false;
                 settings.IsGeneralAutofillEnabled = false;
@@ -108,10 +125,11 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                 core.NavigationStarting += OnNavigationStarting;
                 core.NewWindowRequested += (sender, e) => e.Handled = true;
                 core.WebMessageReceived += OnWebMessageReceived;
-
-                core.Navigate(IndexUrl);
+                core.ProcessFailed += OnProcessFailed;
 
                 State = WebViewState.Ready;
+                core.Navigate(IndexUrl);
+
                 Logger.Info("WebView2 ready, runtime " + runtimeVersion +
                             ", thread " + Thread.CurrentThread.ManagedThreadId);
             }
@@ -125,21 +143,42 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
             }
         }
 
-        /// <summary>웹으로 JSON 메시지를 보낸다. UI 스레드에서 호출해야 한다.</summary>
+        /// <summary>웹으로 JSON 메시지를 보낸다.</summary>
         public void PostJson(string json)
         {
-            if (State != WebViewState.Ready || _web == null || _web.CoreWebView2 == null) return;
-            _web.CoreWebView2.PostWebMessageAsJson(json);
+            CoreWebView2 core = Core;
+            if (core == null) return;
+            core.PostWebMessageAsJson(json);
+        }
+
+        /// <summary>웹 페이지가 정상적으로 준비됐음을 알린다. 연속 실패 횟수를 되돌린다.</summary>
+        public void NotifyPageReady()
+        {
+            _consecutiveFailures = 0;
+        }
+
+        /// <summary>DevTools 허용 여부가 바뀌었다. 다음 페이지 로드부터 적용된다.</summary>
+        public void ApplyDevToolsSetting()
+        {
+            CoreWebView2 core = Core;
+            if (core != null) core.Settings.AreDevToolsEnabled = _devToolsEnabled();
         }
 
         private void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
         {
-            // 번들 페이지 하나만 허용한다. 문서 안의 링크는 뷰어 모듈이 기본 브라우저로 연다.
-            if (!string.Equals(e.Uri, IndexUrl, StringComparison.OrdinalIgnoreCase))
+            SafeCall.Run("WebViewHost.OnNavigationStarting", () =>
             {
-                e.Cancel = true;
-                Logger.Warn("Blocked navigation to " + e.Uri);
-            }
+                // 번들 페이지 하나만 허용한다. 문서 안의 링크는 뷰어 모듈이 기본 브라우저로 연다.
+                if (!string.Equals(e.Uri, IndexUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    e.Cancel = true;
+                    Logger.Warn("Blocked navigation to " + e.Uri);
+                    return;
+                }
+
+                Action handler = PageLoading;
+                if (handler != null) handler();
+            });
         }
 
         private void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -155,6 +194,52 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                 Action<string> handler = MessageReceived;
                 if (handler != null) handler(e.WebMessageAsJson);
             });
+        }
+
+        private void OnProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
+        {
+            SafeCall.Run("WebViewHost.OnProcessFailed", () =>
+            {
+                _consecutiveFailures++;
+                Logger.Error("WebView2 process failed: " + e.ProcessFailedKind +
+                             " (" + _consecutiveFailures + "/" + MaxConsecutiveFailures + ")");
+
+                if (_consecutiveFailures > MaxConsecutiveFailures)
+                {
+                    State = WebViewState.Failed;
+                    DisposeControl();
+                    ShowNotice(
+                        "미리보기 프로세스가 반복해서 종료되어 중단했습니다. 패널을 닫았다가 다시 열어 주세요.\r\n" +
+                        Logger.FilePath, null, null);
+                    return;
+                }
+
+                if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+                {
+                    // 브라우저 프로세스가 죽으면 컨트롤을 다시 만들어야 한다.
+                    DisposeControl();
+                    State = WebViewState.NotStarted;
+                    var ignored = InitializeAsync();
+                }
+                else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
+                         e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                {
+                    CoreWebView2 core = Core;
+                    if (core != null) core.Reload();
+                }
+                // GPU, 유틸리티 등 보조 프로세스는 WebView2가 스스로 복구한다.
+            });
+        }
+
+        /// <summary>
+        /// 실패 상태에서 다시 시도한다. 패널을 닫았다가 다시 열 때 호출한다.
+        /// </summary>
+        public void RetryIfFailed()
+        {
+            if (State != WebViewState.Failed) return;
+            _consecutiveFailures = 0;
+            DisposeControl();
+            State = WebViewState.NotStarted;
         }
 
         private void ShowNotice(string text, string linkText, string linkUrl)
@@ -189,13 +274,27 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
             _parent.Controls.Add(panel);
         }
 
+        private void DisposeControl()
+        {
+            if (_web == null) return;
+
+            WebView2 web = _web;
+            _web = null;
+            _parent.Controls.Remove(web);
+            try
+            {
+                web.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Disposing WebView2 failed", ex);
+            }
+        }
+
         public void Dispose()
         {
-            if (_web != null)
-            {
-                _web.Dispose();
-                _web = null;
-            }
+            _disposed = true;
+            DisposeControl();
         }
     }
 }

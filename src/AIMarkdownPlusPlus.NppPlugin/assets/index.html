@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <!-- Design Ref: §7 - 문서에 들어 있는 인라인 스크립트와 이벤트 특성이 실행되지 않게 한다 -->
@@ -7,11 +7,24 @@
         content="default-src 'none'; script-src https://app.aimdpp.example; style-src https://app.aimdpp.example 'unsafe-inline'; img-src https://doc.aimdpp.example https: data:; font-src https://app.aimdpp.example">
   <title>AIMarkdownPlusPlus</title>
   <link rel="stylesheet" href="css/app.css">
+  <!-- 사용자 CSS. 기본 스타일 뒤에 적용된다 (Design Ref: §4.3 테마) -->
+  <style id="custom-css"></style>
 </head>
 <body>
-  <main id="content">
-    <p class="placeholder">AIMarkdownPlusPlus 미리보기 준비 중</p>
-  </main>
+  <!-- AI 기능이 꺼져 있으면 탭 바 전체를 숨긴다 (Plan FR-12) -->
+  <nav id="tab-bar" class="tab-bar no-export" hidden>
+    <button type="button" class="tab" data-tab="viewer">미리보기</button>
+    <button type="button" class="tab" data-tab="chat">채팅</button>
+  </nav>
+
+  <section id="tab-viewer" class="tab-panel">
+    <main id="content"></main>
+  </section>
+
+  <section id="tab-chat" class="tab-panel" hidden>
+    <p class="placeholder">채팅 기능은 준비 중입니다.</p>
+  </section>
+
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

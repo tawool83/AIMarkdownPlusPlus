@@ -1,10 +1,82 @@
-/* module-0: 최소 스타일. 테마와 본문 스타일은 module-2, module-3에서 추가한다. */
+/* 앱 틀: 색 변수, 탭 바, 탭 패널.
+   본문(Markdown) 스타일과 highlight.js 테마는 module-2, module-3에서 추가한다. */
+
+:root {
+  --bg: #ffffff;
+  --fg: #24292f;
+  --muted: #6a737d;
+  --border: #d0d7de;
+  --surface: #f6f8fa;
+  --accent: #0969da;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #1e1e1e;
+  --fg: #d4d4d4;
+  --muted: #8b949e;
+  --border: #3c3c3c;
+  --surface: #252526;
+  --accent: #4da3ff;
+  color-scheme: dark;
+}
+
 html, body {
+  height: 100%;
   margin: 0;
   padding: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
   font-family: "Segoe UI", "Malgun Gothic", sans-serif;
   font-size: 14px;
   line-height: 1.6;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.tab-bar {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 4px 8px 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--fg);
+}
+
+.tab.active {
+  position: relative;
+  top: 1px;
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--fg);
+}
+
+.tab-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
 }
 
 #content {
@@ -12,5 +84,6 @@ html, body {
 }
 
 .placeholder {
-  color: #6a737d;
+  padding: 16px 20px;
+  color: var(--muted);
 }

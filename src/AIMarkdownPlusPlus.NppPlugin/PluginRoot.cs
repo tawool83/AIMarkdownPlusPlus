@@ -1,20 +1,28 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Windows.Forms;
+using AIMarkdownPlusPlus.Chat;
+using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Docking;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
+using AIMarkdownPlusPlus.Infrastructure.Modules;
 using AIMarkdownPlusPlus.Infrastructure.NppAdapters;
+using AIMarkdownPlusPlus.Infrastructure.Settings;
 using AIMarkdownPlusPlus.Infrastructure.Web;
+using AIMarkdownPlusPlus.Viewer;
 using Kbg.NppPluginNET.PluginInfrastructure;
+using Newtonsoft.Json.Linq;
 
 namespace AIMarkdownPlusPlus
 {
     /// <summary>
-    /// 플러그인의 조립 지점. 메뉴를 등록하고 도킹 패널과 WebView2 호스트를 만든다.
+    /// 플러그인의 조립 지점.
     /// Design Ref: §2.3 — Infrastructure, Viewer, Chat을 모두 참조할 수 있는 유일한 곳이다.
+    /// Design Ref: §9.2 — 객체를 직접 만들어 생성자로 넘긴다. DI 컨테이너는 쓰지 않는다.
     ///
-    /// module-0 범위: 메뉴, 도킹 패널, WebView2에 번들 페이지를 띄우는 데까지.
-    /// 설정 저장소, 메시지 라우터, 뷰어 모듈은 module-1 이후에 들어온다.
+    /// 하는 일: 객체 생성, 메뉴 등록, Notepad++ 알림을 정규화해 모듈로 분배,
+    /// app.* 메시지(초기 상태, 탭, 테마) 처리.
     /// </summary>
     internal sealed class PluginRoot
     {
@@ -23,10 +31,17 @@ namespace AIMarkdownPlusPlus
 
         public static readonly PluginRoot Instance = new PluginRoot();
 
+        private readonly List<IFeatureModule> _modules = new List<IFeatureModule>();
+
         private int _togglePanelCommand;
         private string _configDirectory;
+        private JsonSettingsStore _settings;
+        private NppHost _host;
+        private UiDispatcher _ui;
+        private MessageRouter _router;
         private DockPanelForm _panel;
         private WebViewHost _webHost;
+        private string _lastTheme;
 
         private PluginRoot()
         {
@@ -42,28 +57,115 @@ namespace AIMarkdownPlusPlus
             Logger.Initialize(_configDirectory);
             Logger.Info(PluginInfo.Name + " " + PluginInfo.Version + " loading from " + PluginInfo.PluginDirectory);
 
+            _settings = new JsonSettingsStore(_configDirectory);
+            _host = new NppHost(_configDirectory);
+            _ui = new UiDispatcher();
+            _router = new MessageRouter(json =>
+            {
+                if (_webHost != null) _webHost.PostJson(json);
+            });
+
+            _router.On(MessageRouter.ReadyType, OnWebReady);
+            _router.On("app.initialized", OnWebInitialized);
+            _router.On("app.tabChanged", OnTabChanged);
+            _router.On("app.error", OnWebError);
+
+            var context = new ModuleContext(
+                _host, new EditorGateway(), _router, _settings,
+                new ClipboardService(), new DialogService(), _ui);
+
+            _modules.Add(new ViewerModule());
+            _modules.Add(new ChatModule());
+            foreach (IFeatureModule module in _modules)
+            {
+                IFeatureModule current = module;
+                SafeCall.Run(current.Name + ".Initialize", () => current.Initialize(context));
+            }
+
+            _settings.Changed += OnSettingsChanged;
+
             _togglePanelCommand = NppSession.AddCommand("미리보기 열기/닫기", TogglePanel);
             NppSession.AddSeparator();
             NppSession.AddCommand("정보", ShowAbout);
         }
 
+        /// <summary>
+        /// Notepad++와 Scintilla의 알림을 모듈이 쓰는 형태로 옮겨 분배한다.
+        /// 이 메서드는 화면을 그릴 때마다 호출되므로, 관심 없는 알림은 바로 돌려보낸다.
+        /// </summary>
         public void OnNotification(ScNotification notification)
         {
             uint code = notification.Header.Code;
+            NppNotification normalized;
 
-            if (code == (uint)NppMsg.NPPN_READY)
+            if (code == (uint)SciMsg.SCN_MODIFIED)
+            {
+                const int textChange = (int)SciMsg.SC_MOD_INSERTTEXT | (int)SciMsg.SC_MOD_DELETETEXT;
+                if ((notification.ModificationType & textChange) == 0) return;
+                normalized = new NppNotification(NppNotificationKind.TextChanged);
+            }
+            else if (code == (uint)SciMsg.SCN_UPDATEUI)
+            {
+                if ((notification.Updated & (int)SciMsg.SC_UPDATE_V_SCROLL) == 0) return;
+                normalized = new NppNotification(NppNotificationKind.VerticalScroll);
+            }
+            else if (code == (uint)NppMsg.NPPN_BUFFERACTIVATED)
+            {
+                normalized = new NppNotification(NppNotificationKind.BufferActivated, BufferIdOf(notification));
+            }
+            else if (code == (uint)NppMsg.NPPN_FILESAVED)
+            {
+                normalized = new NppNotification(NppNotificationKind.FileSaved, BufferIdOf(notification));
+            }
+            else if (code == (uint)NppMsg.NPPN_FILERENAMED)
+            {
+                normalized = new NppNotification(NppNotificationKind.FileRenamed, BufferIdOf(notification));
+            }
+            else if (code == (uint)NppMsg.NPPN_DARKMODECHANGED)
+            {
+                normalized = new NppNotification(NppNotificationKind.DarkModeChanged);
+                PostThemeIfChanged();
+            }
+            else if (code == (uint)NppMsg.NPPN_READY)
             {
                 Logger.Info("Notepad++ ready");
+                normalized = new NppNotification(NppNotificationKind.Ready);
                 if (IsSmokeTest) TogglePanel();
             }
+            else
+            {
+                return;
+            }
+
+            ForEachModule("OnNotification", module => module.OnNotification(normalized));
         }
 
         public void OnShutdown()
         {
             Logger.Info("Shutting down");
+            ForEachModule("Shutdown", module => module.Shutdown());
+
             if (_webHost != null) _webHost.Dispose();
             if (_panel != null) _panel.Dispose();
+            if (_ui != null) _ui.Dispose();
         }
+
+        private static string BufferIdOf(ScNotification notification)
+        {
+            return notification.Header.IdFrom.ToInt64().ToString();
+        }
+
+        private void ForEachModule(string operation, Action<IFeatureModule> action)
+        {
+            // 모듈 하나의 실패가 다른 모듈이나 Notepad++에 번지지 않게 따로 감싼다.
+            foreach (IFeatureModule module in _modules)
+            {
+                IFeatureModule current = module;
+                SafeCall.Run(current.Name + "." + operation, () => action(current));
+            }
+        }
+
+        // ── 패널 ─────────────────────────────────────────────────────────────
 
         private void TogglePanel()
         {
@@ -74,16 +176,17 @@ namespace AIMarkdownPlusPlus
                 if (_panel.IsShown)
                 {
                     _panel.HidePanel();
-                    NppSession.SetCommandChecked(_togglePanelCommand, false);
+                    OnPanelVisibilityChanged(false);
                     return;
                 }
 
                 _panel.ShowPanel();
-                NppSession.SetCommandChecked(_togglePanelCommand, true);
+                OnPanelVisibilityChanged(true);
 
-                // 초기화는 패널을 처음 열 때 한 번만 시작한다. 결과는 호스트가 로그와 안내문으로 남긴다.
+                _webHost.RetryIfFailed();
                 if (_webHost.State == WebViewState.NotStarted)
                 {
+                    // 결과는 호스트가 로그와 안내문으로 남긴다.
                     var ignored = _webHost.InitializeAsync();
                 }
             });
@@ -92,29 +195,122 @@ namespace AIMarkdownPlusPlus
         private void CreatePanel()
         {
             _panel = new DockPanelForm(_togglePanelCommand);
-            _panel.ClosedByUser += () => NppSession.SetCommandChecked(_togglePanelCommand, false);
+            _panel.ClosedByUser += () => OnPanelVisibilityChanged(false);
 
-            _webHost = new WebViewHost(_panel, Path.Combine(_configDirectory, "WebView2"));
-            _webHost.MessageReceived += OnWebMessage;
+            _webHost = new WebViewHost(
+                _panel,
+                Path.Combine(_configDirectory, "WebView2"),
+                () => _settings.Current.DevToolsEnabled);
+            _webHost.MessageReceived += json => _router.Dispatch(json);
+            _webHost.PageLoading += () => _router.Reset();
         }
 
-        private void OnWebMessage(string json)
+        private void OnPanelVisibilityChanged(bool visible)
         {
-            // module-1에서 MessageRouter가 이 자리를 대신한다.
-            Logger.Info("Web message: " + json);
+            NppSession.SetCommandChecked(_togglePanelCommand, visible);
+            ForEachModule("OnPanelVisibilityChanged", module => module.OnPanelVisibilityChanged(visible));
+        }
 
-            if (IsSmokeTest && json.Contains("\"app.ready\""))
+        // ── app.* 메시지 ─────────────────────────────────────────────────────
+
+        /// <summary>
+        /// 웹 페이지가 준비됐다. 초기 상태를 보낸 뒤 모듈에 알린다.
+        /// 라우터는 이 처리기가 끝난 뒤에 그동안 쌓인 메시지를 보낸다.
+        /// </summary>
+        private void OnWebReady(JObject payload)
+        {
+            if (_webHost != null) _webHost.NotifyPageReady();
+
+            PluginSettings settings = _settings.Current;
+            _lastTheme = ResolveTheme(settings);
+
+            _router.Post("app.init", new
+            {
+                theme = _lastTheme,
+                customCss = settings.CustomCss,
+                aiEnabled = settings.AiEnabled,
+                activeTab = ActiveTabFor(settings),
+                pluginName = PluginInfo.Name,
+                version = PluginInfo.Version,
+            });
+
+            ForEachModule("OnWebReady", module => module.OnWebReady());
+        }
+
+        /// <summary>웹이 app.init을 적용했다. 호스트와 웹 사이의 왕복이 끝났다는 뜻이다.</summary>
+        private void OnWebInitialized(JObject payload)
+        {
+            Logger.Info("Web initialized: theme=" + (string)payload["theme"] +
+                        ", aiEnabled=" + (string)payload["aiEnabled"] +
+                        ", activeTab=" + (string)payload["activeTab"]);
+
+            if (IsSmokeTest)
             {
                 Logger.Info("SMOKE PASS");
                 NppSession.RequestClose();
             }
         }
 
+        private void OnTabChanged(JObject payload)
+        {
+            string tab = (string)payload["tab"];
+            if (tab != PluginSettings.ViewerTab && tab != PluginSettings.ChatTab) return;
+            if (tab == _settings.Current.ActiveTab) return;
+
+            _settings.Update(settings => settings.ActiveTab = tab);
+        }
+
+        private static void OnWebError(JObject payload)
+        {
+            Logger.Error("Web error: " + (string)payload["message"] +
+                         " at " + (string)payload["source"] + ":" + (string)payload["line"]);
+        }
+
+        private void OnSettingsChanged(PluginSettings settings)
+        {
+            SafeCall.Run("PluginRoot.OnSettingsChanged", () =>
+            {
+                if (_webHost != null) _webHost.ApplyDevToolsSetting();
+
+                _lastTheme = ResolveTheme(settings);
+                _router.Post("app.theme", new { theme = _lastTheme, customCss = settings.CustomCss });
+                _router.Post("app.config", new { aiEnabled = settings.AiEnabled, activeTab = ActiveTabFor(settings) });
+            });
+
+            ForEachModule("OnSettingsChanged", module => module.OnSettingsChanged(settings));
+        }
+
+        private void PostThemeIfChanged()
+        {
+            string theme = ResolveTheme(_settings.Current);
+            if (theme == _lastTheme) return;
+
+            _lastTheme = theme;
+            _router.Post("app.theme", new { theme, customCss = _settings.Current.CustomCss });
+        }
+
+        /// <summary>Design Ref: §4.3 테마 — "Notepad++ 따라가기"이면 Notepad++의 다크 모드를 따른다.</summary>
+        private string ResolveTheme(PluginSettings settings)
+        {
+            bool dark = settings.Theme == ThemeMode.Dark ||
+                        (settings.Theme == ThemeMode.FollowNpp && _host.IsDarkMode());
+            return dark ? "dark" : "light";
+        }
+
+        /// <summary>AI가 꺼져 있으면 채팅 탭이 없으므로 항상 미리보기 탭이다. Plan FR-12</summary>
+        private static string ActiveTabFor(PluginSettings settings)
+        {
+            return settings.AiEnabled ? settings.ActiveTab : PluginSettings.ViewerTab;
+        }
+
+        // ── 메뉴 명령 ────────────────────────────────────────────────────────
+
         private void ShowAbout()
         {
             SafeCall.Run("PluginRoot.ShowAbout", () =>
             {
                 MessageBox.Show(
+                    new NppWindow(),
                     PluginInfo.Name + " " + PluginInfo.Version + "\r\n\r\n" +
                     "Notepad++용 Markdown 뷰어 + AI 채팅 플러그인.\r\n" +
                     "MarkdownViewer++ (Savas Ziplies, MIT)에서 출발했습니다.",
