@@ -230,15 +230,22 @@ AIMarkdownPlusPlus.sln
 | 이름 상수 | `PluginInfo.Name = "AIMarkdownPlusPlus"` 한 곳. DLL 이름, 메뉴 이름, 설정 폴더, 가상 호스트 이름이 모두 여기서 나온다 |
 | export | `build/DllExport.targets` 한 파일에 격리한다. 방식을 바꿔도 이 파일과 `PluginEntry.cs`의 특성만 바뀐다 |
 
-**export 방식 후보 (M0에서 위에서부터 검증)**
+**export 방식 (M0에서 확정, 2026-12-10)**
 
-| 순위 | 방식 | 장점 | 확인할 점 |
-|:----:|------|------|-----------|
-| 1 | IL 왕복: NuGet의 `Microsoft.NETCore.ILDAsm`과 `Microsoft.NETCore.ILAsm`으로 분해 → export 지시문 삽입 → 재조립 | Visual Studio가 필요 없다 | .NET Framework 4.8 어셈블리를 정상 왕복하는지 |
-| 2 | 최신 연동 템플릿에 동봉된 `NppPlugin.DllExport` 태스크 | Notepad++ .NET 플러그인의 표준 방식 | `dotnet build`에서 태스크가 로드되는지, `ildasm`을 어디서 구할지 |
-| 3 | Visual Studio Build Tools 설치 후 2번 | 가장 검증된 경로 | 회사 PC 설치 가능 여부 |
+IL 왕복 방식을 쓴다. `build/Export-NativeFunctions.ps1`이 다음을 한다.
 
-**M0 통과 조건**: 메뉴 항목 하나와 "hello"를 띄우는 WebView2 도킹 패널만 있는 최소 플러그인이 Notepad++ 8.5.7 x64에서 로드된다. 이 조건이 export, `dotnet build`, `AssemblyResolve`, 도킹 안의 WebView2를 한 번에 검증한다.
+1. NuGet 패키지 `runtime.win-x64.Microsoft.NETCore.ILDAsm`의 `ildasm`으로 bin의 DLL을 IL로 분해한다.
+2. `PluginEntry` 클래스의 메서드 여섯 개에 `.export` 지시문을 넣고 ILONLY 플래그를 끈다.
+3. .NET Framework에 들어 있는 `ilasm`(`Framework64\v4.0.30319`)으로 x64 DLL을 다시 만든다.
+
+- export된 DLL은 `dist/`에만 만든다. `bin/`의 DLL은 순수 관리 어셈블리로 남아서 테스트 프로젝트가 그대로 참조한다.
+- export할 메서드는 특성이 아니라 `build/DllExport.targets`의 이름 목록으로 정한다. `PluginEntry`의 메서드 이름을 바꾸면 그 목록도 바꾼다.
+- export된 DLL에는 PDB가 없다. 예외 스택에 줄 번호가 나오지 않는다.
+- 검토했다가 쓰지 않은 방식: 최신 연동 템플릿이 쓰는 NuGet 패키지 `UnmanagedExports.Repack.Upgrade`. 이 패키지의 MSBuild 태스크는 .NET Framework용 MSBuild와 Windows SDK의 `ildasm`을 요구해서 `dotnet build`에서 쓸 수 없다.
+
+**M0 통과 조건과 결과**: 메뉴와 WebView2 도킹 패널만 있는 최소 플러그인이 Notepad++ 8.5.7 x64에서 로드된다. `scripts/smoke-test.ps1`이 포터블 Notepad++에서 이를 자동으로 확인한다. 2026-12-10에 통과했다 (export 로드, 플러그인 폴더의 의존 DLL 로드, 도킹 패널 안의 WebView2, 웹 → 호스트 메시지).
+
+**연동 템플릿**: [NppCSharpPluginPack](https://github.com/molsonkiko/NppCSharpPluginPack) (Apache-2.0)의 `PluginInfrastructure/`에서 순수 interop 파일 11개를 가져왔다. 데모 코드에 묶인 `NppPluginNETBase`, `NotepadPPGateway`, `SettingsBase`, `UnmanagedExports`는 가져오지 않았고 `NppAdapters/NppSession`과 `PluginEntry`가 대신한다. 출처와 커밋은 `Infrastructure/Npp/README.md`에 적었다.
 
 **배포 폴더** (`dist/AIMarkdownPlusPlus/` → `C:\Program Files\Notepad++\plugins\AIMarkdownPlusPlus\`)
 
@@ -249,6 +256,8 @@ Markdig.Signed.dll
 Newtonsoft.Json.dll
 Microsoft.Web.WebView2.Core.dll
 Microsoft.Web.WebView2.WinForms.dll
+System.Memory.dll 외 3개      (Markdig 1.6이 요구하는 System.Buffers, System.Numerics.Vectors,
+                               System.Runtime.CompilerServices.Unsafe)
 WebView2Loader.dll            (x64)
 assets/
 LICENSE, licenses/
@@ -605,7 +614,8 @@ public sealed class ModuleContext
 
 ### 6.2 스레드 규칙
 
-- Notepad++는 WinForms 메시지 루프(`Application.Run`)를 돌리지 않는다. `await` 뒤에 UI 스레드로 돌아온다고 가정하지 않는다. UI 스레드로 돌아와야 하는 작업은 `DockPanelForm.BeginInvoke`로 명시해서 넘긴다.
+- Notepad++는 WinForms 메시지 루프(`Application.Run`)를 돌리지 않는다. `await` 뒤에 UI 스레드로 돌아오려면 `WindowsFormsSynchronizationContext`가 걸려 있어야 한다. `WebViewHost.InitializeAsync`가 시작할 때 이를 확인하고 없으면 건다. 이 컨텍스트는 `Control.BeginInvoke`로 동작하므로 Notepad++의 메시지 루프에서도 처리된다 (M0에서 확인: 초기화 완료가 스레드 1에서 기록됨).
+- 백그라운드 스레드(`Task.Run`)에서 UI 스레드로 넘어올 때는 `DockPanelForm.BeginInvoke`로 명시해서 넘긴다.
 - `CoreWebView2`의 모든 호출은 UI 스레드에서 한다.
 - Scintilla 호출(`GetText` 등)은 UI 스레드에서 한다.
 - Markdown 변환, 설정 저장, 로그 쓰기는 UI 스레드 밖에서 한다.
@@ -844,12 +854,13 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 
 | 항목 | 확인 시점 |
 |------|-----------|
-| export 방식 확정 (§2.5의 세 후보) | module-0 |
-| 최신 연동 템플릿의 출처와 버전, 라이선스(Apache-2.0 예상) 확인 | module-0 |
-| 테스트 프로젝트가 export 처리된 DLL을 참조할 수 있는지 | module-0 |
-| `Markdig.Signed`가 원본 플러그인(Markdig 0.15를 ILMerge로 내장)과 충돌 없이 로드되는지 | module-1 |
+| ~~export 방식 확정~~ | 해결 (module-0): IL 왕복 방식. §2.5 |
+| ~~최신 연동 템플릿의 출처와 버전, 라이선스 확인~~ | 해결 (module-0): NppCSharpPluginPack, Apache-2.0. §2.5 |
+| ~~테스트 프로젝트가 export 처리된 DLL을 참조할 수 있는지~~ | 해결 (module-0): export는 `dist/`에만 하고 테스트는 `bin/`의 관리 DLL을 참조한다 |
+| ~~`.example` 가상 호스트 이름에서 첫 로드 지연이 없는지~~ | 해결 (module-0): WebView2 준비부터 `app.ready` 수신까지 약 0.2초 |
+| `Markdig.Signed` 1.6과 그 의존 DLL 4개가 `AssemblyResolve`로 버전 불일치 없이 로드되는지. 원본 플러그인과 함께 설치한 상태에서도 확인한다 | module-2 |
 | 도킹 패널 안의 WebView2에서 키 입력과 포커스가 정상인지 (2단계 채팅 입력창에 중요) | module-1 |
-| `.example` 가상 호스트 이름에서 첫 로드 지연이 없는지 | module-1 |
+| 원본 `README.md`, `appveyor.yml`, `_config.yml`, `licenses/`(원본 의존 라이브러리 라이선스)의 정리 | module-5 |
 | 회사 PC의 Notepad++ 버전과 WebView2 런타임 설치 여부 | module-5 이전 |
 
 ---
@@ -859,3 +870,4 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 | Version | Date | Changes | Author |
 |---------|------|---------|--------|
 | 0.1 | 2026-12-10 | 1단계 설계 초안. Option B(전면 재작성) 선택, 원본 분석과 개발 환경 확인 결과 반영 | tawool83 |
+| 0.2 | 2026-12-10 | module-0 결과 반영: export 방식 확정(IL 왕복), 연동 템플릿 출처, 스레드 규칙 구체화, 열린 항목 4건 해결 | tawool83 |
