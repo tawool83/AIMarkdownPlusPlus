@@ -58,7 +58,14 @@ if (-not (Test-Path (Join-Path $NppDir 'doLocalConf.xml'))) {
 }
 
 $target = Join-Path $NppDir "plugins\$pluginName"
-if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+# A Notepad++ that has just closed (for example the previous run) can keep the DLLs locked for a moment.
+for ($attempt = 1; (Test-Path $target); $attempt++) {
+    try { Remove-Item $target -Recurse -Force }
+    catch {
+        if ($attempt -ge 10) { throw }
+        Start-Sleep -Milliseconds 500
+    }
+}
 Copy-Item $dist $target -Recurse
 
 $log = Join-Path $NppDir "plugins\Config\$pluginName\plugin.log"
