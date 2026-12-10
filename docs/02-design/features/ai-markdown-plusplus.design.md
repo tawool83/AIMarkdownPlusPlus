@@ -176,7 +176,7 @@ SCN_UPDATEUI (SC_UPDATE_V_SCROLL) → IEditorGateway.GetFirstVisibleDocLine()
 | `Microsoft.Web.WebView2` | 렌더링 | Core와 WinForms DLL만 배포한다. Wpf DLL은 제외한다 |
 | `Markdig.Signed` | Markdown → HTML | 강한 이름이 있어 다른 플러그인이 다른 버전의 Markdig를 올려도 함께 로드된다 |
 | `Newtonsoft.Json` | 메시지와 설정 직렬화 | DLL 하나로 끝난다. `System.Text.Json`은 .NET Framework에서 의존 DLL이 여럿 딸려 오는데, notepad++.exe에는 바인딩 리디렉션을 걸 수 없다 |
-| highlight.js (JS, 로컬 번들) | 하이라이팅 | BSD-3-Clause. common 묶음에 powershell, dockerfile, nginx, pgsql을 더한 사용자 정의 빌드 |
+| highlight.js 11.11.1 (JS, 로컬 번들) | 하이라이팅 | BSD-3-Clause. 배포본의 common 묶음(`highlight.min.js`)에 powershell, dockerfile, nginx, pgsql 언어 파일을 따로 얹는다. npm을 쓰지 않으므로 한 파일로 다시 빌드하지 않는다 |
 | xUnit (테스트 전용) | 단위 테스트 | - |
 
 ### 2.4 솔루션 구조
@@ -364,7 +364,9 @@ public sealed class DocumentInfo
 | `app.tabChanged` | `{ tab }` | 사용자가 탭을 눌렀다. 설정에 저장한다 |
 | `app.error` | `{ message, source, line }` | `window.onerror`로 잡은 오류. 로그에 남긴다 |
 | `viewer.copyCode` | `{ blockId, code }` | 코드 원문 복사 요청 |
-| `viewer.openLink` | `{ href }` | 링크 클릭. `http`, `https`, `mailto`만 기본 브라우저로 연다 |
+| `viewer.openLink` | `{ href }` | 링크 클릭. `http`, `https`, `mailto`만 기본 브라우저로 연다. 문서 안의 `#앵커`는 웹에서 그 자리로 스크롤하고 호스트로 보내지 않는다 |
+| `viewer.rendered` | `{ seq, blocks, codeBlocks, highlighted, images }` | 본문 교체를 마쳤다. smoke test의 통과 기준으로 쓴다 |
+| `viewer.imageFailed` | `{ src }` | 이미지를 불러오지 못했다. 로그에 경고로 남긴다 |
 
 2단계에서 `chat.send`, `chat.stream` 등을 추가한다.
 
@@ -392,7 +394,9 @@ public sealed class DocumentInfo
 - 문서 이미지는 `https://doc.aimdpp.example/` 요청을 `WebResourceRequested`로 가로채 현재 문서 폴더 기준으로 파일을 읽어 응답한다 (`DocResourceHandler`).
 - **Plan과 다른 점**: Plan의 FR-08은 문서 폴더도 `SetVirtualHostNameToFolderMapping`으로 매핑한다고 적었다. 폴더 매핑은 매핑한 폴더 밖(`../images/a.png`)을 줄 수 없어서, 문서 이미지는 요청 가로채기로 바꾼다.
 - 이미지 확장자(png, jpg, jpeg, gif, svg, webp, bmp, ico)만 응답한다. 그 밖의 파일은 404를 돌려준다.
-- viewer.js가 본문을 넣은 뒤 상대경로 `img[src]`를 `https://doc.aimdpp.example/` 기준 주소로 바꾼다. `http`, `https`, `data:` 주소는 그대로 둔다.
+- viewer.js가 `img[src]`를 `https://doc.aimdpp.example/r?p={원래 주소}`로 바꾼다. `http`, `https`, `data:` 주소는 그대로 둔다. 원래 주소를 URL 경로가 아니라 쿼리에 담는 이유는 브라우저가 경로의 `../`를 미리 접어 버리기 때문이다 (module-2에서 확정).
+- 절대 경로(`C:\img\a.png`)와 `file:` 주소도 같은 방식으로 응답한다. 원본 플러그인에서 보이던 이미지가 계속 보이게 하기 위해서다. 이미지 확장자 제한은 똑같이 적용한다.
+- 본문은 `<template>` 안에서 주소 변환과 하이라이팅을 마친 뒤 화면에 붙인다. 변환 전 주소로 요청이 나가지 않는다.
 - 저장 전 문서는 폴더가 없으므로 상대경로 이미지를 표시하지 않는다.
 
 **코드 블록 (FR-09, FR-10)**
@@ -737,7 +741,8 @@ JS는 1단계에서 자동 테스트를 두지 않는다. 로직을 C# 쪽에 �
 | `tests/samples/code.md` | 언어별 코드 블록 7종과 언어 없는 블록 |
 | `tests/samples/images.md` | `./`, `../`, `https:` 이미지 |
 | `tests/samples/unsafe.md` | `<script>`, `onerror`, `javascript:` 링크 |
-| `tests/samples/large.md` | 1MB 이상 |
+| `tests/samples/large.md` | 1MB 이상. 저장소에 넣지 않는다. 확인할 때 `basic.md`를 이어 붙여 만든다 |
+| `tests/samples/sub/smoke.md` | `scripts/smoke-test.ps1`이 여는 문서. 표, 코드 블록, 상위 폴더 이미지 |
 
 ---
 
@@ -859,7 +864,7 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 | ~~최신 연동 템플릿의 출처와 버전, 라이선스 확인~~ | 해결 (module-0): NppCSharpPluginPack, Apache-2.0. §2.5 |
 | ~~테스트 프로젝트가 export 처리된 DLL을 참조할 수 있는지~~ | 해결 (module-0): export는 `dist/`에만 하고 테스트는 `bin/`의 관리 DLL을 참조한다 |
 | ~~`.example` 가상 호스트 이름에서 첫 로드 지연이 없는지~~ | 해결 (module-0): WebView2 준비부터 `app.ready` 수신까지 약 0.2초 |
-| `Markdig.Signed` 1.6과 그 의존 DLL 4개가 `AssemblyResolve`로 버전 불일치 없이 로드되는지. 원본 플러그인과 함께 설치한 상태에서도 확인한다 | module-2 |
+| ~~`Markdig.Signed` 1.6과 그 의존 DLL 4개가 `AssemblyResolve`로 버전 불일치 없이 로드되는지~~ | 해결 (module-2): 포터블 Notepad++에서 렌더링까지 확인. 원본 플러그인을 함께 설치한 상태에서도 통과했다. 단, 원본의 패널을 실제로 연 상태(원본의 Markdig가 올라온 상태)는 §8.4의 1번에서 직접 확인한다 |
 | 도킹 패널 안의 WebView2에서 키 입력과 포커스가 정상인지 (2단계 채팅 입력창에 중요) | 미확인. 자동으로 확인할 방법이 없어 module-1에서 확인하지 못했다. 입력 요소가 처음 생기는 module-4(설정 UI)에서 직접 눌러 확인한다 |
 | 원본 `README.md`, `appveyor.yml`, `_config.yml`, `licenses/`(원본 의존 라이브러리 라이선스)의 정리 | module-5 |
 | 회사 PC의 Notepad++ 버전과 WebView2 런타임 설치 여부 | module-5 이전 |
@@ -873,3 +878,4 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 | 0.1 | 2026-12-10 | 1단계 설계 초안. Option B(전면 재작성) 선택, 원본 분석과 개발 환경 확인 결과 반영 | tawool83 |
 | 0.2 | 2026-12-10 | module-0 결과 반영: export 방식 확정(IL 왕복), 연동 템플릿 출처, 스레드 규칙 구체화, 열린 항목 4건 해결 | tawool83 |
 | 0.3 | 2026-12-10 | module-1 결과 반영: `app.initialized` 메시지 추가, 키 입력·포커스 확인을 module-4로 미룸 | tawool83 |
+| 0.4 | 2026-12-10 | module-2 결과 반영: `viewer.rendered`·`viewer.imageFailed` 메시지 추가, 문서 이미지 주소 형식 확정, highlight.js 번들 구성, Markdig 로드 확인 | tawool83 |
