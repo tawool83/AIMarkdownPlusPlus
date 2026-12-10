@@ -120,7 +120,7 @@
 │                             ▼                                        │
 │  ┌──────────── WebView2 (도킹 패널 안, 인스턴스 1개) ─────────────┐  │
 │  │  assets/index.html                                             │  │
-│  │   bridge.js ── app.js (탭·테마) ── viewer.js ── chat.js(자리)  │  │
+│  │   bridge.js ── app.js (탭·테마) ── viewer.js  (chat.js는 2단계) │  │
 │  └────────────────────────────────────────────────────────────────┘  │
 └──────────────────────────────────────────────────────────────────────┘
 ```
@@ -193,7 +193,7 @@ AIMarkdownPlusPlus.sln
 │     ├─ Infrastructure/
 │     │  ├─ Npp/                             최신 연동 템플릿 원본 (수정하지 않는다)
 │     │  ├─ Hosting/                         PluginInfo, AssemblyLoader, Logger, SafeCall
-│     │  ├─ Abstractions/                    INppHost, IEditorGateway, IWebBridge, IWebPage, IClipboardService, IDialogService, ISettingsStore
+│     │  ├─ Abstractions/                    INppHost, IEditorGateway, IWebBridge, IWebPage, IClipboardService, IDialogService, ISettingsStore, IUiDispatcher
 │     │  ├─ NppAdapters/                     NppHost, EditorGateway (Abstractions 구현), PluginMenu (메뉴 항목 숨기기)
 │     │  ├─ Docking/                         DockPanelForm
 │     │  ├─ Web/                             WebViewHost, WebPageProxy, MessageRouter, WebMessage, DocResourceHandler
@@ -211,11 +211,12 @@ AIMarkdownPlusPlus.sln
 │     └─ assets/                             빌드 시 출력 폴더로 복사
 │        ├─ index.html
 │        ├─ css/   base.css (색 변수와 글꼴. 테마는 변수만 바꾼다), app.css (패널 틀), markdown.css, print.css, export.css (내보낸 HTML 전용)
-│        ├─ js/    bridge.js, app.js, viewer.js, chat.js
+│        ├─ js/    bridge.js, app.js, viewer.js (chat.js는 2단계에서 추가)
 │        └─ vendor/highlight/                highlight.min.js, github.min.css, github-dark.min.css, languages/
 ├─ tests/
 │  └─ AIMarkdownPlusPlus.NppPlugin.Tests/    net48, xUnit
-├─ build/                                    Directory.Build.props, DllExport.targets, Stage.targets
+├─ Directory.Build.props                     모든 프로젝트가 공유하는 빌드 설정
+├─ build/                                    DllExport.targets, Export-NativeFunctions.ps1, Stage.targets
 ├─ licenses/                                 원본과 라이브러리의 라이선스 전문. 배포 폴더의 licenses/로 복사된다
 ├─ scripts/                                  install.ps1, smoke-test.ps1
 └─ docs/
@@ -229,7 +230,7 @@ AIMarkdownPlusPlus.sln
 |------|------|
 | 프로젝트 형식 | SDK 스타일 csproj, `PackageReference`. `dotnet build -c Release -p:Platform=x64`로 빌드한다. Visual Studio 없이 빌드되는 것을 목표로 한다 |
 | WinForms | `UseWindowsForms=true`. 디자이너와 `.resx`는 쓰지 않고 폼을 코드로 만든다. 아이콘은 일반 포함 리소스로 읽는다 |
-| 이름 상수 | `PluginInfo.Name = "AIMarkdownPlusPlus"` 한 곳. DLL 이름, 메뉴 이름, 설정 폴더, 가상 호스트 이름이 모두 여기서 나온다 |
+| 이름 상수 | `PluginInfo.Name = "AIMarkdownPlusPlus"` 한 곳. DLL 이름, 메뉴 이름, 설정 폴더, 가상 호스트 이름이 모두 여기서 나온다. 가상 호스트 이름은 값을 넘겨줄 수 없는 두 곳(`index.html`의 CSP, `viewer.js`)에 사본이 있고, 어긋나면 `ArchitectureTests`가 잡는다 |
 | export | `build/DllExport.targets` 한 파일에 격리한다. 방식을 바꿔도 이 파일과 `PluginEntry.cs`의 특성만 바뀐다 |
 
 **export 방식 (M0에서 확정, 2026-12-10)**
@@ -287,6 +288,7 @@ public sealed class PluginSettings
     public string FileExtensions { get; set; } = "";               // 쉼표 구분. 비어 있으면 모든 파일
     public bool IncludeNewFiles { get; set; } = true;              // 저장 전 "new 1" 문서 포함
     public string CustomCss { get; set; } = "";
+    public bool AllowRemoteImages { get; set; } = false;           // 문서의 http(s) 이미지를 요청할지
     public string ActiveTab { get; set; } = "viewer";              // viewer | chat
 
     // 내보내기
@@ -355,7 +357,7 @@ public sealed class DocumentInfo
 | `app.init` | `{ theme, customCss, aiEnabled, activeTab, pluginName, version }` | `app.ready`에 대한 응답. 초기 상태 전체 |
 | `app.theme` | `{ theme, customCss }` | 테마나 사용자 CSS 변경. `theme`은 `light` 또는 `dark` |
 | `app.config` | `{ aiEnabled, activeTab }` | AI 토글 변경, 메뉴에서 탭 전환 |
-| `viewer.render` | `{ html, seq, docKey, scroll }` | 본문 교체. `scroll`은 `viewer.scrollTo`의 payload와 같은 모양이고, 스크롤 동기화가 꺼져 있으면 `null`이다. `docKey`가 바뀌면 `scroll` 위치로 가고(없으면 맨 위), 같은 문서면 보던 위치를 지킨다 |
+| `viewer.render` | `{ html, seq, docKey, scroll, remoteImages }` | 본문 교체. `remoteImages`가 `true`가 아니면 http(s) 이미지의 주소를 빼고 대체 문구만 보여준다. `scroll`은 `viewer.scrollTo`의 payload와 같은 모양이고, 스크롤 동기화가 꺼져 있으면 `null`이다. `docKey`가 바뀌면 `scroll` 위치로 가고(없으면 맨 위), 같은 문서면 보던 위치를 지킨다 |
 | `viewer.notice` | `{ kind, text }` | 본문 대신 안내를 보여준다. `kind`는 `filtered`(확장자 필터 제외), `error` |
 | `viewer.scrollTo` | `{ line, ratio, lineCount }` | 스크롤 동기화. `line`은 에디터 맨 위의 문서 줄(0부터), `lineCount`는 문서의 줄 수 |
 | `viewer.codeCopied` | `{ blockId, ok }` | 복사 결과 |
@@ -404,15 +406,17 @@ public sealed class DocumentInfo
 - 문서 이미지는 `https://doc.aimdpp.example/` 요청을 `WebResourceRequested`로 가로채 현재 문서 폴더 기준으로 파일을 읽어 응답한다 (`DocResourceHandler`).
 - **Plan과 다른 점**: Plan의 FR-08은 문서 폴더도 `SetVirtualHostNameToFolderMapping`으로 매핑한다고 적었다. 폴더 매핑은 매핑한 폴더 밖(`../images/a.png`)을 줄 수 없어서, 문서 이미지는 요청 가로채기로 바꾼다.
 - 이미지 확장자(png, jpg, jpeg, gif, svg, webp, bmp, ico)만 응답한다. 그 밖의 파일은 404를 돌려준다.
-- viewer.js가 `img[src]`를 `https://doc.aimdpp.example/r?p={원래 주소}`로 바꾼다. `http`, `https`, `data:` 주소는 그대로 둔다. 원래 주소를 URL 경로가 아니라 쿼리에 담는 이유는 브라우저가 경로의 `../`를 미리 접어 버리기 때문이다 (module-2에서 확정).
+- viewer.js가 `img[src]`를 `https://doc.aimdpp.example/r?p={원래 주소}`로 바꾼다. `data:` 주소는 그대로 둔다. `http`, `https`, `//host/...` 주소는 "원격 이미지 표시" 설정이 켜져 있을 때만 그대로 두고, 꺼져 있으면(기본값) 주소를 빼고 대체 문구를 보여준다. 호스트도 같은 요청을 403으로 막는다. 원래 주소를 URL 경로가 아니라 쿼리에 담는 이유는 브라우저가 경로의 `../`를 미리 접어 버리기 때문이다 (module-2에서 확정).
 - 절대 경로(`C:\img\a.png`)와 `file:` 주소도 같은 방식으로 응답한다. 원본 플러그인에서 보이던 이미지가 계속 보이게 하기 위해서다. 이미지 확장자 제한은 똑같이 적용한다.
+- 네트워크 공유(`\\host\share\a.png`, `file://host/...`)는 응답하지 않는다. 문서 하나가 임의의 호스트로 SMB 연결(Windows 인증 포함)을 열게 할 수 있기 때문이다. 문서 자체가 공유 폴더에 있을 때만 같은 공유 안의 이미지를 허용한다.
+- 파일 확인과 읽기는 `GetDeferral`로 응답을 미루고 백그라운드에서 한다. 느린 드라이브가 Notepad++를 멈추지 않게 하기 위해서다.
 - 본문은 `<template>` 안에서 주소 변환과 하이라이팅을 마친 뒤 화면에 붙인다. 변환 전 주소로 요청이 나가지 않는다.
 - 저장 전 문서는 폴더가 없으므로 상대경로 이미지를 표시하지 않는다.
 
 **코드 블록 (FR-09, FR-10)**
 
 - 본문 교체 뒤 `pre > code`마다 `hljs.highlightElement`를 호출한다. 언어는 Markdig가 붙인 `language-xxx` 클래스에서 읽는다. 언어가 없으면 하이라이팅하지 않는다 (자동 감지를 끈다).
-- 각 `pre`를 래퍼로 감싸 우측 상단에 언어 라벨과 "복사" 버튼을 둔다. 버튼은 마우스를 올렸을 때 보인다.
+- 각 `pre`를 래퍼로 감싸 우측 상단에 언어 라벨과 "복사" 버튼을 둔다. 라벨은 항상 보이고, 첫 줄을 가리지 않게 라벨이 있는 블록은 위를 띄운다. 버튼은 마우스를 올리거나 포커스가 갔을 때 보인다.
 - 복사할 문자열은 하이라이팅 전 `code.textContent`다.
 - 라벨과 버튼에는 `no-export` 클래스를 붙여 내보내기와 인쇄에서 뺀다.
 
@@ -542,7 +546,7 @@ HTML로 클립보드에 복사
 | `RenderScheduler` | Viewer | 디바운스와 순번 관리 |
 | `ScrollSync` | Viewer | 줄과 비율 계산 |
 | `ExtensionFilter` | Viewer | 렌더링 대상 판정 |
-| `HtmlExporter`, `PdfExporter`, `ClipboardHtmlExporter` | Viewer/Export | 내보내기 3종 |
+| `ViewerExports`, `HtmlExporter`, `PdfExporter`, `CfHtml` | Viewer/Export | 내보내기 3종. `CfHtml`은 클립보드의 HTML 형식을 만든다 |
 | `ChatModule` | Chat | 1단계에서는 빈 모듈 |
 | `bridge.js` | assets/js | `on(type, handler)`, `post(type, payload)` |
 | `app.js` | assets/js | 탭 전환, 테마 적용, 오류 보고 |
@@ -556,6 +560,7 @@ public interface IFeatureModule
     string Name { get; }                               // "viewer", "chat"
     void Initialize(ModuleContext context);            // 핸들러 등록
     void OnNotification(NppNotification notification); // 정규화된 알림
+    void OnWebReady();                                 // 웹 페이지가 (다시) 로드됐다
     void OnPanelVisibilityChanged(bool visible);
     void OnSettingsChanged(PluginSettings settings);
     void Shutdown();
@@ -570,11 +575,11 @@ public sealed class ModuleContext
     public ISettingsStore Settings { get; }
     public IClipboardService Clipboard { get; }
     public IDialogService Dialogs { get; }
-    public Logger Log { get; }
+    public IUiDispatcher Ui { get; }                   // 타이머, UI 스레드로 넘기기
 }
 ```
 
-`NppNotification`은 연동 템플릿의 `ScNotification`을 `PluginRoot`가 옮겨 담은 값 객체다. 종류는 `TextChanged`, `VerticalScroll`, `BufferActivated`, `FileSaved`, `FileRenamed`, `DarkModeChanged`, `Ready`, `Shutdown`이다.
+`NppNotification`은 연동 템플릿의 `ScNotification`을 `PluginRoot`가 옮겨 담은 값 객체다. 종류는 `TextChanged`, `VerticalScroll`, `BufferActivated`, `FileSaved`, `FileRenamed`, `DarkModeChanged`, `Ready`다. 종료는 알림이 아니라 `IFeatureModule.Shutdown()`으로 전한다. 로그는 정적 `Logger`를 쓴다.
 
 ### 5.4 Page UI Checklist
 
@@ -628,7 +633,7 @@ public sealed class ModuleContext
 | WebView2 런타임 없음 | `GetAvailableBrowserVersionString` 실패를 잡는다 | 패널에 안내문과 내려받기 링크 |
 | WebView2 초기화 실패 (권한, 손상) | 로그에 남기고 패널에 오류 요약을 보여준다 | 안내문과 로그 파일 경로 |
 | WebView2 프로세스 종료 (`ProcessFailed`) | 컨트롤을 다시 만들고 현재 문서를 다시 렌더링한다. 연속 3회 실패하면 멈춘다 | 잠깐 빈 화면, 또는 안내문 |
-| 의존 DLL 로드 실패 | `AssemblyLoader`가 로그에 남긴다 | 메뉴는 보이지만 패널을 열면 안내문 |
+| 의존 DLL 로드 실패 | `AssemblyLoader`가 없는 파일을 로그에 남긴다. `PluginRoot`는 의존 타입을 쓰는 초기화(`CreateServices`)를 따로 감싸고 메뉴는 그와 상관없이 등록한다. WebView2 DLL이 빠진 경우는 패널을 처음 만들 때 잡는다 | 메뉴는 보이지만 패널을 열면 안내문. 다른 메뉴 명령은 안내 창 |
 | Markdown 변환 예외 | `viewer.notice`(`error`)를 보낸다 | "이 문서를 렌더링하지 못했습니다" |
 | 설정 파일 손상 | 기본값으로 시작하고 `.bak`으로 옮긴다 | 없음 (로그) |
 | 내보내기 실패 (쓰기 권한 등) | 메시지 상자로 원인을 알린다 | 메시지 상자 |
@@ -641,7 +646,8 @@ public sealed class ModuleContext
 - 백그라운드 스레드(`Task.Run`)에서 UI 스레드로 넘어올 때는 `DockPanelForm.BeginInvoke`로 명시해서 넘긴다.
 - `CoreWebView2`의 모든 호출은 UI 스레드에서 한다.
 - Scintilla 호출(`GetText` 등)은 UI 스레드에서 한다.
-- Markdown 변환, 설정 저장, 로그 쓰기는 UI 스레드 밖에서 한다.
+- Markdown 변환과 문서 이미지 읽기는 UI 스레드 밖에서 한다.
+- 설정 저장과 로그 쓰기는 UI 스레드에서 동기로 한다. 둘 다 작은 로컬 파일이고 드물게 일어나며(설정은 사용자가 무언가를 바꿨을 때, 로그는 한 번에 한 줄), 백그라운드로 옮기면 종료 시점에 내용을 잃지 않게 하는 처리가 더 필요해진다.
 - UI 스레드에서 `.Result`나 `.Wait()`로 비동기 작업을 기다리지 않는다.
 
 ### 6.3 로그
@@ -661,7 +667,7 @@ Markdown 문서에는 임의의 HTML이 들어갈 수 있고, WebView2 안의 �
 - [ ] **문서 이미지 응답**: 이미지 확장자만 응답한다. 요청 경로를 정규화한 뒤 파일이 실제로 있는지 확인한다
 - [ ] **메시지 출처 확인**: `WebMessageReceived`에서 `Source`가 `https://app.aimdpp.example`인지 확인한다
 - [ ] **WebView2 설정**: 기본 컨텍스트 메뉴, 상태 표시줄, 확대/축소 컨트롤, 자동 완성, 암호 저장을 끈다. DevTools는 `DevToolsEnabled` 설정이 켜진 경우만 허용한다
-- [ ] **네트워크**: 플러그인 코드는 네트워크 요청을 하지 않는다. 문서가 `https:` 이미지를 가리키면 WebView2가 그 이미지를 요청한다 (원본 플러그인과 같은 동작)
+- [ ] **네트워크**: 기본 설정에서는 외부로 나가는 요청이 없다 (Plan NFR). 플러그인 코드는 네트워크 요청을 하지 않고, 문서가 가리킨 네트워크 공유에도 연결하지 않는다. 문서의 http(s) 이미지는 "원격 이미지 표시"(`AllowRemoteImages`, 기본 꺼짐)를 켰을 때만 WebView2가 요청한다. CSP의 `img-src https:`는 이 설정을 켰을 때를 위해 남겨 두고, 꺼져 있을 때는 viewer.js와 `WebViewHost`가 막는다. 내보낸 HTML 파일에는 문서에 적힌 주소가 그대로 남는다 (그 파일을 여는 브라우저의 일이다)
 - [ ] **비밀 정보**: 1단계에는 API 키가 없다. 2단계에서 DPAPI 저장을 추가한다
 
 ---
@@ -749,7 +755,7 @@ JS는 1단계에서 자동 테스트를 두지 않는다. 로직을 C# 쪽에 �
 | 3 | 코드 블록 (SC-02) | sql, bash, powershell, json, csharp, python, yaml 코드 블록이 든 문서 | 모두 하이라이팅, 복사 1클릭 |
 | 4 | Program Files 설치 | `C:\Program Files\Notepad++\plugins\`에 설치 후 일반 사용자로 실행 | 권한 오류 없음, UserData가 `%APPDATA%`에 생김 |
 | 5 | 런타임 없음 | WebView2 로더가 런타임을 찾지 못하게 한 상태로 실행 | Notepad++가 정상 동작, 패널에 안내문 |
-| 6 | 오프라인 | 네트워크를 끊고 실행 | 모든 기능 동작, DevTools Network에 외부 요청 0건 |
+| 6 | 오프라인 | 네트워크를 끊고 실행 | 모든 기능 동작, DevTools Network에 외부 요청 0건 (기본 설정. `https:` 이미지는 대체 문구로 보인다) |
 | 7 | 큰 문서 | 1MB 이상 md 파일에서 타이핑 | 타이핑이 끊기지 않음 |
 | 8 | 종료 | 패널을 연 채 Notepad++ 종료 후 재실행 | 오류 없음, 설정 유지 |
 | 9 | 순수 뷰어 (SC-04 일부) | AI가 꺼진 기본 상태 | 채팅 관련 UI가 보이지 않음 |
@@ -818,7 +824,7 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 | Item | Convention Applied |
 |------|-------------------|
 | 연동 템플릿 | `Infrastructure/Npp/` 아래 파일은 고치지 않는다. 필요한 상수(다크모드 메시지 등)는 `NppAdapters/`에 따로 정의한다 |
-| 예외 | export 진입점, 메시지 핸들러, 타이머 콜백, 비동기 작업의 최상위에서 반드시 잡는다. 그 안쪽에서는 빈 `catch`를 쓰지 않는다 |
+| 예외 | export 진입점, 메시지 핸들러, 타이머 콜백, 비동기 작업의 최상위에서 반드시 잡는다. 그 안쪽에서는 빈 `catch`를 쓰지 않는다. 예외는 버리는 이유를 주석으로 적은 세 곳뿐이다: 로그 쓰기 자체의 실패(`Logger`), 종료 중에 도착한 UI 작업(`UiDispatcher.Post`), 잘못된 `%` 표기의 디코딩(viewer.js) |
 | 문자열 | 화면에 보이는 문구는 한국어. 로그는 영어 |
 | JS | 빌드 도구와 npm을 쓰지 않는다. ES 모듈로 나눈 일반 JS다 |
 | 주석 | 설계 근거가 있는 곳에 `// Design Ref: §4.3 — 이유` 형식으로 남긴다 |
@@ -906,3 +912,4 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 | 0.5 | 2026-12-10 | module-3 결과 반영: `viewer.render`의 `firstLine`을 `scroll`로 교체, `viewer.scrollTo`에 `lineCount` 추가, 스크롤 동기화 세부 규칙, CSS 파일 구성, smoke test 확인 범위 | tawool83 |
 | 0.6 | 2026-12-10 | module-4 결과 반영: `IWebPage` 추가, 내보내기 세부(스냅샷, CSS 구성, 내보낸 HTML의 CSP, 클립보드의 일반 텍스트), 메뉴 항목 숨기기 방식, CSS 파일 구성, smoke test 확인 범위 | tawool83 |
 | 0.7 | 2026-12-10 | module-5 결과 반영: 원본 폴더와 빌드 설정 삭제, 라이선스 폴더 구성, 설치 스크립트, 열린 항목 정리 | tawool83 |
+| 0.8 | 2026-12-10 | 분석(Check) 결과 반영: 원격 이미지 설정(`AllowRemoteImages`, 기본 꺼짐), 네트워크 공유 이미지 거부와 백그라운드 읽기, 의존 DLL 로드 실패 처리, 스레드 규칙과 빈 catch 규칙을 실제에 맞춤, §2.4·§5.3의 이름 정정 | tawool83 |
