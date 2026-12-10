@@ -1,6 +1,7 @@
 // 앱 틀: 탭 전환, 테마 적용, 오류 보고. Design Ref: §4.2, §4.3
 // 본문 렌더링은 viewer.js(module-2), 채팅은 chat.js(2단계)가 맡는다.
 import { on, post } from './bridge.js';
+import './viewer.js';
 
 const TABS = ['viewer', 'chat'];
 
@@ -11,7 +12,10 @@ let aiEnabled = false;
 let activeTab = 'viewer';
 
 function applyTheme(theme, css) {
-  document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light';
+  const dark = theme === 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.getElementById('hljs-light').disabled = dark;
+  document.getElementById('hljs-dark').disabled = !dark;
   customCss.textContent = typeof css === 'string' ? css : '';
 }
 

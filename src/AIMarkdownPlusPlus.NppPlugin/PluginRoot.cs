@@ -41,6 +41,8 @@ namespace AIMarkdownPlusPlus
         private MessageRouter _router;
         private DockPanelForm _panel;
         private WebViewHost _webHost;
+        private ViewerModule _viewer;
+        private IUiTimer _smokeTimer;
         private string _lastTheme;
 
         private PluginRoot()
@@ -74,7 +76,9 @@ namespace AIMarkdownPlusPlus
                 _host, new EditorGateway(), _router, _settings,
                 new ClipboardService(), new DialogService(), _ui);
 
-            _modules.Add(new ViewerModule());
+            _viewer = new ViewerModule();
+            _viewer.Rendered += OnViewerRendered;
+            _modules.Add(_viewer);
             _modules.Add(new ChatModule());
             foreach (IFeatureModule module in _modules)
             {
@@ -200,7 +204,8 @@ namespace AIMarkdownPlusPlus
             _webHost = new WebViewHost(
                 _panel,
                 Path.Combine(_configDirectory, "WebView2"),
-                () => _settings.Current.DevToolsEnabled);
+                () => _settings.Current.DevToolsEnabled,
+                () => _host.GetCurrentDocument().Directory);
             _webHost.MessageReceived += json => _router.Dispatch(json);
             _webHost.PageLoading += () => _router.Reset();
         }
@@ -243,12 +248,31 @@ namespace AIMarkdownPlusPlus
             Logger.Info("Web initialized: theme=" + (string)payload["theme"] +
                         ", aiEnabled=" + (string)payload["aiEnabled"] +
                         ", activeTab=" + (string)payload["activeTab"]);
+        }
 
-            if (IsSmokeTest)
+        /// <summary>웹이 본문을 그렸다. smoke test는 코드 블록이 하이라이팅됐는지까지 보고 끝낸다.</summary>
+        private void OnViewerRendered(JObject payload)
+        {
+            int codeBlocks = (int?)payload["codeBlocks"] ?? 0;
+            int highlighted = (int?)payload["highlighted"] ?? 0;
+            int images = (int?)payload["images"] ?? 0;
+
+            if (!IsSmokeTest || _smokeTimer != null) return;
+
+            Logger.Info("Viewer rendered: seq=" + (string)payload["seq"] +
+                        ", blocks=" + (string)payload["blocks"] +
+                        ", codeBlocks=" + codeBlocks +
+                        ", highlighted=" + highlighted +
+                        ", images=" + images);
+
+            // 이미지 로드 실패는 조금 뒤에 따로 보고되므로 잠깐 기다렸다가 닫는다.
+            bool ok = codeBlocks > 0 && highlighted > 0;
+            _smokeTimer = _ui.CreateTimer();
+            _smokeTimer.Start(1500, () =>
             {
-                Logger.Info("SMOKE PASS");
+                Logger.Info(ok ? "SMOKE PASS" : "SMOKE FAIL: no highlighted code block");
                 NppSession.RequestClose();
-            }
+            });
         }
 
         private void OnTabChanged(JObject payload)

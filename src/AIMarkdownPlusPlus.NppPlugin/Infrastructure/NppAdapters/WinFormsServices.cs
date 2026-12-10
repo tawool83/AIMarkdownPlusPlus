@@ -94,9 +94,53 @@ namespace AIMarkdownPlusPlus.Infrastructure.NppAdapters
             }
         }
 
+        public IUiTimer CreateTimer()
+        {
+            return new UiTimer();
+        }
+
         public void Dispose()
         {
             _marshal.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// WinForms 타이머로 만든 일회성 타이머. WM_TIMER로 동작하므로 Notepad++의 메시지 루프에서 처리된다.
+    /// </summary>
+    internal sealed class UiTimer : IUiTimer
+    {
+        private readonly Timer _timer = new Timer();
+        private Action _callback;
+
+        public UiTimer()
+        {
+            _timer.Tick += OnTick;
+        }
+
+        public void Start(int delayMs, Action callback)
+        {
+            _timer.Stop();
+            _callback = callback;
+            _timer.Interval = Math.Max(1, delayMs);
+            _timer.Start();
+        }
+
+        public void Stop()
+        {
+            _timer.Stop();
+        }
+
+        private void OnTick(object sender, EventArgs e)
+        {
+            _timer.Stop();
+            Action callback = _callback;
+            if (callback != null) SafeCall.Run("UiTimer.Tick", callback);
+        }
+
+        public void Dispose()
+        {
+            _timer.Dispose();
         }
     }
 }

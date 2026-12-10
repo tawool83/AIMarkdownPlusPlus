@@ -37,16 +37,21 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
         private readonly Control _parent;
         private readonly string _userDataFolder;
         private readonly Func<bool> _devToolsEnabled;
+        private readonly Func<string> _documentDirectory;
+        private CoreWebView2Environment _environment;
         private WebView2 _web;
         private int _consecutiveFailures;
         private bool _disposed;
 
         /// <param name="devToolsEnabled">DevTools를 허용할지. 페이지를 띄울 때마다 다시 묻는다.</param>
-        public WebViewHost(Control parent, string userDataFolder, Func<bool> devToolsEnabled)
+        /// <param name="documentDirectory">현재 문서의 폴더. 저장 전 문서는 null. 문서 이미지 요청마다 다시 묻는다.</param>
+        public WebViewHost(
+            Control parent, string userDataFolder, Func<bool> devToolsEnabled, Func<string> documentDirectory)
         {
             _parent = parent;
             _userDataFolder = userDataFolder;
             _devToolsEnabled = devToolsEnabled ?? (() => false);
+            _documentDirectory = documentDirectory ?? (() => null);
         }
 
         public WebViewState State { get; private set; } = WebViewState.NotStarted;
@@ -54,6 +59,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
         public static string AppOrigin => "https://" + PluginInfo.AppHost;
 
         public static string IndexUrl => AppOrigin + "/index.html";
+
+        public static string DocOrigin => "https://" + PluginInfo.DocHost;
 
         /// <summary>WebView2 코어. 준비되지 않았으면 null. 내보내기(PDF, 스크립트 실행)에 쓴다.</summary>
         public CoreWebView2 Core => State == WebViewState.Ready && _web != null ? _web.CoreWebView2 : null;
@@ -104,6 +111,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                     await CoreWebView2Environment.CreateAsync(null, _userDataFolder, null);
                 if (_disposed) return;
 
+                _environment = environment;
                 _web = new WebView2 { Dock = DockStyle.Fill };
                 _parent.Controls.Clear();
                 _parent.Controls.Add(_web);
@@ -126,6 +134,10 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                 core.NewWindowRequested += (sender, e) => e.Handled = true;
                 core.WebMessageReceived += OnWebMessageReceived;
                 core.ProcessFailed += OnProcessFailed;
+
+                // Design Ref: §4.3 상대경로 이미지 — 문서 이미지는 요청을 가로채 파일에서 읽어 준다.
+                core.AddWebResourceRequestedFilter(DocOrigin + "/*", CoreWebView2WebResourceContext.All);
+                core.WebResourceRequested += OnWebResourceRequested;
 
                 State = WebViewState.Ready;
                 core.Navigate(IndexUrl);
@@ -193,6 +205,39 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
 
                 Action<string> handler = MessageReceived;
                 if (handler != null) handler(e.WebMessageAsJson);
+            });
+        }
+
+        private void OnWebResourceRequested(object sender, CoreWebView2WebResourceRequestedEventArgs e)
+        {
+            SafeCall.Run("WebViewHost.OnWebResourceRequested", () =>
+            {
+                CoreWebView2Environment environment = _environment;
+                if (environment == null) return;
+
+                DocResource resource = DocResourceHandler.Resolve(_documentDirectory(), e.Request.Uri);
+                if (resource.Found)
+                {
+                    try
+                    {
+                        // 이미지는 크지 않으므로 통째로 읽는다. 파일을 잡고 있지 않아 에디터에서 바로 바꿀 수 있다.
+                        var content = new MemoryStream(File.ReadAllBytes(resource.FilePath));
+                        e.Response = environment.CreateWebResourceResponse(
+                            content, 200, "OK",
+                            "Content-Type: " + resource.ContentType + "\r\nCache-Control: no-store");
+                        return;
+                    }
+                    catch (IOException ex)
+                    {
+                        Logger.Error("Reading a document image failed: " + resource.FilePath, ex);
+                    }
+                    catch (UnauthorizedAccessException ex)
+                    {
+                        Logger.Error("Reading a document image failed: " + resource.FilePath, ex);
+                    }
+                }
+
+                e.Response = environment.CreateWebResourceResponse(null, 404, "Not Found", "");
             });
         }
 

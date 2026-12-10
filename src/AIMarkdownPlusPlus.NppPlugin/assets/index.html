@@ -7,6 +7,10 @@
         content="default-src 'none'; script-src https://app.aimdpp.example; style-src https://app.aimdpp.example 'unsafe-inline'; img-src https://doc.aimdpp.example https: data:; font-src https://app.aimdpp.example">
   <title>AIMarkdownPlusPlus</title>
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/markdown.css">
+  <!-- 테마에 맞는 쪽만 켠다 (app.js) -->
+  <link rel="stylesheet" href="vendor/highlight/github.min.css" id="hljs-light">
+  <link rel="stylesheet" href="vendor/highlight/github-dark.min.css" id="hljs-dark" disabled>
   <!-- 사용자 CSS. 기본 스타일 뒤에 적용된다 (Design Ref: §4.3 테마) -->
   <style id="custom-css"></style>
 </head>
@@ -25,6 +29,12 @@
     <p class="placeholder">채팅 기능은 준비 중입니다.</p>
   </section>
 
+  <!-- highlight.js: common 묶음과 추가 언어. 전역 hljs를 만든다 (Design Ref: §2.3) -->
+  <script src="vendor/highlight/highlight.min.js"></script>
+  <script src="vendor/highlight/languages/powershell.min.js"></script>
+  <script src="vendor/highlight/languages/dockerfile.min.js"></script>
+  <script src="vendor/highlight/languages/nginx.min.js"></script>
+  <script src="vendor/highlight/languages/pgsql.min.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

@@ -10,6 +10,12 @@ namespace AIMarkdownPlusPlus.Infrastructure.Abstractions
     public interface IWebBridge
     {
         /// <summary>
+        /// 웹 페이지가 메시지를 받을 준비가 됐는지. 페이지가 다시 로드되는 동안에는 false다.
+        /// 준비되면 모듈의 OnWebReady가 호출된다.
+        /// </summary>
+        bool IsReady { get; }
+
+        /// <summary>
         /// 웹이 보내는 type의 처리기를 등록한다. 같은 type을 두 번 등록하면 예외를 던진다.
         /// 처리기는 UI 스레드에서 호출된다.
         /// </summary>
