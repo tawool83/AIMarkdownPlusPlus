@@ -360,6 +360,7 @@ public sealed class DocumentInfo
 | type | payload | 설명 |
 |------|---------|------|
 | `app.ready` | `{}` | 스크립트 로드 완료 |
+| `app.initialized` | `{ theme, aiEnabled, activeTab }` | `app.init`을 적용했다. 로그에 남기고, smoke test의 통과 기준으로 쓴다 |
 | `app.tabChanged` | `{ tab }` | 사용자가 탭을 눌렀다. 설정에 저장한다 |
 | `app.error` | `{ message, source, line }` | `window.onerror`로 잡은 오류. 로그에 남긴다 |
 | `viewer.copyCode` | `{ blockId, code }` | 코드 원문 복사 요청 |
@@ -859,7 +860,7 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 | ~~테스트 프로젝트가 export 처리된 DLL을 참조할 수 있는지~~ | 해결 (module-0): export는 `dist/`에만 하고 테스트는 `bin/`의 관리 DLL을 참조한다 |
 | ~~`.example` 가상 호스트 이름에서 첫 로드 지연이 없는지~~ | 해결 (module-0): WebView2 준비부터 `app.ready` 수신까지 약 0.2초 |
 | `Markdig.Signed` 1.6과 그 의존 DLL 4개가 `AssemblyResolve`로 버전 불일치 없이 로드되는지. 원본 플러그인과 함께 설치한 상태에서도 확인한다 | module-2 |
-| 도킹 패널 안의 WebView2에서 키 입력과 포커스가 정상인지 (2단계 채팅 입력창에 중요) | module-1 |
+| 도킹 패널 안의 WebView2에서 키 입력과 포커스가 정상인지 (2단계 채팅 입력창에 중요) | 미확인. 자동으로 확인할 방법이 없어 module-1에서 확인하지 못했다. 입력 요소가 처음 생기는 module-4(설정 UI)에서 직접 눌러 확인한다 |
 | 원본 `README.md`, `appveyor.yml`, `_config.yml`, `licenses/`(원본 의존 라이브러리 라이선스)의 정리 | module-5 |
 | 회사 PC의 Notepad++ 버전과 WebView2 런타임 설치 여부 | module-5 이전 |
 
@@ -871,3 +872,4 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 |---------|------|---------|--------|
 | 0.1 | 2026-12-10 | 1단계 설계 초안. Option B(전면 재작성) 선택, 원본 분석과 개발 환경 확인 결과 반영 | tawool83 |
 | 0.2 | 2026-12-10 | module-0 결과 반영: export 방식 확정(IL 왕복), 연동 템플릿 출처, 스레드 규칙 구체화, 열린 항목 4건 해결 | tawool83 |
+| 0.3 | 2026-12-10 | module-1 결과 반영: `app.initialized` 메시지 추가, 키 입력·포커스 확인을 module-4로 미룸 | tawool83 |
