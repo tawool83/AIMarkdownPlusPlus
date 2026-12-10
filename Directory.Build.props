@@ -1,0 +1,14 @@
+<Project>
+  <!-- Design Ref: §2.5 — 모든 프로젝트가 공유하는 빌드 설정 -->
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+    <Authors>tawool83</Authors>
+    <Product>AIMarkdownPlusPlus</Product>
+    <Copyright>Copyright (c) 2017 Savas Ziplies, Copyright (c) 2026 tawool83</Copyright>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <RepoRoot>$(MSBuildThisFileDirectory)</RepoRoot>
+  </PropertyGroup>
+</Project>

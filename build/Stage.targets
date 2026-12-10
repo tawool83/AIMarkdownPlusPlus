@@ -1,0 +1,31 @@
+<Project>
+
+  <!-- Design Ref: §2.5 — 빌드 결과를 dist/AIMarkdownPlusPlus/ 에 배포 형태로 모은다.
+       이 폴더를 통째로 Notepad++의 plugins 폴더에 복사하면 설치가 끝난다. -->
+
+  <PropertyGroup>
+    <StageDir>$(RepoRoot)dist\$(AssemblyName)\</StageDir>
+  </PropertyGroup>
+
+  <Target Name="StagePlugin" AfterTargets="Build">
+    <ItemGroup>
+      <!-- WPF용 WebView2 DLL과 문서 파일은 배포하지 않는다 -->
+      <StageFile Include="$(OutDir)*.dll" Exclude="$(OutDir)Microsoft.Web.WebView2.Wpf.dll;$(OutDir)$(TargetFileName)" />
+      <StageAsset Include="$(OutDir)assets\**\*" />
+      <StageLicense Include="$(RepoRoot)LICENSE;$(RepoRoot)LICENSE.md" />
+      <StageNativeLoader Include="$(OutDir)runtimes\win-x64\native\WebView2Loader.dll" Condition="!Exists('$(OutDir)WebView2Loader.dll')" />
+    </ItemGroup>
+
+    <RemoveDir Directories="$(StageDir)" />
+    <MakeDir Directories="$(StageDir)" />
+    <Copy SourceFiles="@(StageFile);@(StageNativeLoader)" DestinationFolder="$(StageDir)" />
+    <Copy SourceFiles="@(StageAsset)" DestinationFolder="$(StageDir)assets\%(RecursiveDir)" />
+    <Copy SourceFiles="@(StageLicense)" DestinationFolder="$(StageDir)" />
+
+    <CallTarget Targets="ExportNativeFunctions" />
+
+    <Error Condition="!Exists('$(StageDir)WebView2Loader.dll')" Text="WebView2Loader.dll(x64)이 배포 폴더에 없습니다." />
+    <Message Importance="high" Text="배포 폴더: $(StageDir)" />
+  </Target>
+
+</Project>

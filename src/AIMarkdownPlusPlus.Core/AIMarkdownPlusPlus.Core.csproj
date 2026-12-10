@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Design Ref: §2.3 — Core는 Notepad++, WinForms, WebView2에 의존하지 않는다.
+       1단계에서는 빈 프로젝트이고 2단계에서 AI 공급자가 들어온다. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>AIMarkdownPlusPlus.Core</RootNamespace>
+  </PropertyGroup>
+
+</Project>

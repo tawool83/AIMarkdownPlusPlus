@@ -1,0 +1,92 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using AIMarkdownPlusPlus.Infrastructure.Hosting;
+using AIMarkdownPlusPlus.Infrastructure.NppAdapters;
+using Kbg.NppPluginNET.PluginInfrastructure;
+
+namespace AIMarkdownPlusPlus.Infrastructure.Docking
+{
+    /// <summary>
+    /// Notepad++의 도킹 패널로 등록되는 폼. WebView2 컨트롤 하나를 담는다.
+    /// Design Ref: §2.1 — 도킹 패널과 WebView2 인스턴스는 플러그인 전체에서 하나다.
+    /// </summary>
+    internal sealed class DockPanelForm : Form
+    {
+        private readonly int _commandIndex;
+        private bool _registered;
+        private IntPtr _registrationData = IntPtr.Zero;
+
+        /// <summary>사용자가 패널의 닫기(X)를 눌렀다.</summary>
+        public event Action ClosedByUser;
+
+        public DockPanelForm(int commandIndex)
+        {
+            _commandIndex = commandIndex;
+            Text = PluginInfo.Name;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+        }
+
+        public bool IsShown { get; private set; }
+
+        public void ShowPanel()
+        {
+            EnsureRegistered();
+            Win32.SendMessage(NppSession.Handle, (uint)NppMsg.NPPM_DMMSHOW, 0, Handle);
+            IsShown = true;
+        }
+
+        public void HidePanel()
+        {
+            if (!_registered) return;
+            Win32.SendMessage(NppSession.Handle, (uint)NppMsg.NPPM_DMMHIDE, 0, Handle);
+            IsShown = false;
+        }
+
+        private void EnsureRegistered()
+        {
+            if (_registered) return;
+
+            var data = new NppTbData
+            {
+                hClient = Handle,
+                pszName = PluginInfo.Name,
+                dlgID = _commandIndex,
+                uMask = NppTbMsg.DWS_DF_CONT_RIGHT,
+                pszModuleName = PluginInfo.ModuleFileName,
+            };
+
+            // Notepad++가 이 구조체의 문자열 포인터를 계속 들고 있으므로 폼이 살아 있는 동안 해제하지 않는다.
+            _registrationData = Marshal.AllocHGlobal(Marshal.SizeOf(data));
+            Marshal.StructureToPtr(data, _registrationData, false);
+            Win32.SendMessage(NppSession.Handle, (uint)NppMsg.NPPM_DMMREGASDCKDLG, 0, _registrationData);
+            _registered = true;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Win32.WM_NOTIFY && m.LParam != IntPtr.Zero)
+            {
+                var header = (Win32.TagNMHDR)Marshal.PtrToStructure(m.LParam, typeof(Win32.TagNMHDR));
+                if ((header.code & 0xFFFF) == (uint)DockMgrMsg.DMN_CLOSE)
+                {
+                    IsShown = false;
+                    Action handler = ClosedByUser;
+                    if (handler != null) SafeCall.Run("DockPanelForm.ClosedByUser", handler);
+                }
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (_registrationData != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(_registrationData);
+                _registrationData = IntPtr.Zero;
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

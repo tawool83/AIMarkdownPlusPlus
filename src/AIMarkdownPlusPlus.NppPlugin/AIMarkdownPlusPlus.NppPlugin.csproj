@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Design Ref: §2.4, §2.5 — Notepad++에 설치하는 플러그인 DLL 하나.
+       AssemblyName이 플러그인 폴더 이름과 같아야 Notepad++가 로드한다. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <Platforms>x64</Platforms>
+    <Platform>x64</Platform>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>AIMarkdownPlusPlus</AssemblyName>
+    <RootNamespace>AIMarkdownPlusPlus</RootNamespace>
+    <OutputType>Library</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- 반입한 연동 템플릿(Infrastructure/Npp)의 경고는 고치지 않는다 -->
+    <NoWarn>$(NoWarn);CS0649;CS0169;CS0414;CS1591;CS0618</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AIMarkdownPlusPlus.Core\AIMarkdownPlusPlus.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="Markdig.Signed" Version="1.6.0" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AIMarkdownPlusPlus.NppPlugin.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="assets\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Import Project="$(RepoRoot)build\DllExport.targets" />
+  <Import Project="$(RepoRoot)build\Stage.targets" />
+
+</Project>

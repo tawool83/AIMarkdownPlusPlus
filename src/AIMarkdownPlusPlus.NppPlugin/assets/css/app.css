@@ -1,0 +1,16 @@
+/* module-0: 최소 스타일. 테마와 본문 스타일은 module-2, module-3에서 추가한다. */
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: "Segoe UI", "Malgun Gothic", sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+#content {
+  padding: 16px 20px;
+}
+
+.placeholder {
+  color: #6a737d;
+}

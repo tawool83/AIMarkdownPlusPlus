@@ -1,0 +1,27 @@
+<Project>
+
+  <!-- Design Ref: §2.5 — 네이티브 export 방식을 이 파일 하나에 격리한다.
+       방식: IL 왕복. ildasm으로 분해 → PluginEntry의 메서드에 .export 지시문 삽입 → ilasm으로 재조립.
+       Visual Studio 없이 dotnet build만으로 동작한다.
+       bin의 DLL은 순수 관리 어셈블리로 두고(테스트가 참조), export된 DLL은 dist에만 만든다. -->
+
+  <PropertyGroup>
+    <ILDasmVersion>9.0.0</ILDasmVersion>
+    <ILDasmExe>$(NuGetPackageRoot)runtime.win-x64.microsoft.netcore.ildasm\$(ILDasmVersion)\runtimes\win-x64\native\ildasm.exe</ILDasmExe>
+    <ILAsmExe>$(SystemRoot)\Microsoft.NET\Framework64\v4.0.30319\ilasm.exe</ILAsmExe>
+    <NativeExportClass>AIMarkdownPlusPlus.PluginEntry</NativeExportClass>
+    <NativeExportFunctions>isUnicode;setInfo;getFuncsArray;messageProc;getName;beNotified</NativeExportFunctions>
+    <NativeExportWorkDir>$(MSBuildProjectDirectory)\obj\$(Configuration)\dllexport\</NativeExportWorkDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="runtime.win-x64.Microsoft.NETCore.ILDAsm" Version="$(ILDasmVersion)" PrivateAssets="all" ExcludeAssets="all" />
+  </ItemGroup>
+
+  <Target Name="ExportNativeFunctions">
+    <Error Condition="!Exists('$(ILDasmExe)')" Text="ildasm을 찾지 못했습니다: $(ILDasmExe). dotnet restore를 먼저 실행하세요." />
+    <Error Condition="!Exists('$(ILAsmExe)')" Text="ilasm을 찾지 못했습니다: $(ILAsmExe). .NET Framework 4.x가 필요합니다." />
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(RepoRoot)build\Export-NativeFunctions.ps1&quot; -Assembly &quot;$(TargetPath)&quot; -Output &quot;$(StageDir)$(TargetFileName)&quot; -ILDasm &quot;$(ILDasmExe)&quot; -ILAsm &quot;$(ILAsmExe)&quot; -ClassName &quot;$(NativeExportClass)&quot; -Functions &quot;$(NativeExportFunctions)&quot; -WorkDir &quot;$(NativeExportWorkDir.TrimEnd('\'))&quot;" />
+  </Target>
+
+</Project>

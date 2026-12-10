@@ -1,0 +1,97 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+
+namespace AIMarkdownPlusPlus.Infrastructure.Hosting
+{
+    /// <summary>
+    /// 파일 로그. Design Ref: §6.3 — 시각, 수준, 메시지, 예외를 한 줄씩 남긴다.
+    /// 문서 본문과 클립보드 내용은 남기지 않는다.
+    ///
+    /// 설정 폴더는 Notepad++가 setInfo를 호출한 뒤에야 알 수 있다.
+    /// 그 전에 남긴 로그는 메모리에 모았다가 Initialize 때 쓴다.
+    /// 로그 쓰기가 실패해도 예외를 밖으로 내보내지 않는다.
+    /// </summary>
+    internal static class Logger
+    {
+        private const long MaxBytes = 1024 * 1024;
+        private const int MaxPendingLines = 200;
+
+        private static readonly object Gate = new object();
+        private static readonly List<string> Pending = new List<string>();
+        private static string _path;
+
+        public static string FilePath
+        {
+            get { lock (Gate) return _path; }
+        }
+
+        public static void Initialize(string directory)
+        {
+            lock (Gate)
+            {
+                try
+                {
+                    Directory.CreateDirectory(directory);
+                    _path = Path.Combine(directory, PluginInfo.LogFileName);
+                    RotateIfNeeded();
+                    if (Pending.Count > 0)
+                    {
+                        File.AppendAllLines(_path, Pending, Encoding.UTF8);
+                        Pending.Clear();
+                    }
+                }
+                catch
+                {
+                    _path = null;
+                }
+            }
+        }
+
+        public static void Info(string message) => Write("INFO", message, null);
+
+        public static void Warn(string message) => Write("WARN", message, null);
+
+        public static void Error(string message, Exception exception = null) => Write("ERROR", message, exception);
+
+        private static void Write(string level, string message, Exception exception)
+        {
+            var line = new StringBuilder();
+            line.Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
+            line.Append(' ').Append(level).Append(' ').Append(message);
+            if (exception != null)
+            {
+                line.Append(" | ").Append(exception.ToString().Replace("\r\n", " \\n ").Replace("\n", " \\n "));
+            }
+
+            lock (Gate)
+            {
+                try
+                {
+                    if (_path == null)
+                    {
+                        if (Pending.Count < MaxPendingLines) Pending.Add(line.ToString());
+                        return;
+                    }
+                    File.AppendAllText(_path, line.Append(Environment.NewLine).ToString(), Encoding.UTF8);
+                }
+                catch
+                {
+                    // 로그 실패가 Notepad++에 영향을 주면 안 된다.
+                }
+            }
+        }
+
+        private static void RotateIfNeeded()
+        {
+            var info = new FileInfo(_path);
+            if (!info.Exists || info.Length < MaxBytes) return;
+
+            string rotated = _path + ".1";
+            if (File.Exists(rotated)) File.Delete(rotated);
+            File.Move(_path, rotated);
+        }
+    }
+}
