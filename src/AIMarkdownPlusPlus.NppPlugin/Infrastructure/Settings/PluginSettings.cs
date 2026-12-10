@@ -1,0 +1,93 @@
+using System;
+
+namespace AIMarkdownPlusPlus.Infrastructure.Settings
+{
+    public enum ThemeMode
+    {
+        FollowNpp,
+        Light,
+        Dark,
+    }
+
+    public enum PdfOrientation
+    {
+        Portrait,
+        Landscape,
+    }
+
+    public enum PdfPageSize
+    {
+        A3,
+        A4,
+        A5,
+        Letter,
+        Legal,
+    }
+
+    /// <summary>
+    /// 플러그인 설정. Design Ref: §3.1
+    /// settings.json에 그대로 저장된다. 원본 MarkdownViewer++의 INI 설정은 읽지 않는다.
+    /// </summary>
+    public sealed class PluginSettings
+    {
+        public const string ViewerTab = "viewer";
+        public const string ChatTab = "chat";
+
+        public int SchemaVersion { get; set; } = 1;
+
+        // 일반
+        public ThemeMode Theme { get; set; } = ThemeMode.FollowNpp;
+        public bool SyncScroll { get; set; } = true;
+
+        /// <summary>렌더링할 확장자. 쉼표로 구분한다. 비어 있으면 모든 파일.</summary>
+        public string FileExtensions { get; set; } = "";
+
+        /// <summary>저장 전 문서("new 1")도 렌더링할지.</summary>
+        public bool IncludeNewFiles { get; set; } = true;
+
+        public string CustomCss { get; set; } = "";
+
+        public string ActiveTab { get; set; } = ViewerTab;
+
+        // 내보내기
+        public PdfOrientation PdfOrientation { get; set; } = PdfOrientation.Portrait;
+        public PdfPageSize PdfPageSize { get; set; } = PdfPageSize.A4;
+
+        /// <summary>PDF 여백(mm). 좌, 상, 우, 하 순서.</summary>
+        public int[] PdfMarginsMm { get; set; } = { 5, 5, 5, 5 };
+
+        public bool OpenPdfAfterExport { get; set; }
+        public bool OpenHtmlAfterExport { get; set; }
+
+        // AI
+        /// <summary>Plan FR-12: 기본값은 꺼짐. 끄면 채팅 탭과 메뉴가 숨겨져 순수 뷰어로 동작한다.</summary>
+        public bool AiEnabled { get; set; }
+
+        // 진단
+        public bool DevToolsEnabled { get; set; }
+
+        /// <summary>파일에서 읽은 값 중 쓸 수 없는 것을 기본값으로 되돌린다.</summary>
+        public void Normalize()
+        {
+            if (FileExtensions == null) FileExtensions = "";
+            if (CustomCss == null) CustomCss = "";
+
+            if (ActiveTab != ViewerTab && ActiveTab != ChatTab) ActiveTab = ViewerTab;
+            if (!Enum.IsDefined(typeof(ThemeMode), Theme)) Theme = ThemeMode.FollowNpp;
+            if (!Enum.IsDefined(typeof(PdfOrientation), PdfOrientation)) PdfOrientation = PdfOrientation.Portrait;
+            if (!Enum.IsDefined(typeof(PdfPageSize), PdfPageSize)) PdfPageSize = PdfPageSize.A4;
+
+            if (PdfMarginsMm == null || PdfMarginsMm.Length != 4)
+            {
+                PdfMarginsMm = new[] { 5, 5, 5, 5 };
+            }
+            else
+            {
+                for (int i = 0; i < PdfMarginsMm.Length; i++)
+                {
+                    PdfMarginsMm[i] = Math.Max(0, Math.Min(100, PdfMarginsMm[i]));
+                }
+            }
+        }
+    }
+}
