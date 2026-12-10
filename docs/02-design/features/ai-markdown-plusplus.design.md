@@ -193,10 +193,10 @@ AIMarkdownPlusPlus.sln
 │     ├─ Infrastructure/
 │     │  ├─ Npp/                             최신 연동 템플릿 원본 (수정하지 않는다)
 │     │  ├─ Hosting/                         PluginInfo, AssemblyLoader, Logger, SafeCall
-│     │  ├─ Abstractions/                    INppHost, IEditorGateway, IWebBridge, IClipboardService, IDialogService, ISettingsStore
-│     │  ├─ NppAdapters/                     NppHost, EditorGateway (Abstractions 구현)
+│     │  ├─ Abstractions/                    INppHost, IEditorGateway, IWebBridge, IWebPage, IClipboardService, IDialogService, ISettingsStore
+│     │  ├─ NppAdapters/                     NppHost, EditorGateway (Abstractions 구현), PluginMenu (메뉴 항목 숨기기)
 │     │  ├─ Docking/                         DockPanelForm
-│     │  ├─ Web/                             WebViewHost, MessageRouter, WebMessage, DocResourceHandler
+│     │  ├─ Web/                             WebViewHost, WebPageProxy, MessageRouter, WebMessage, DocResourceHandler
 │     │  ├─ Settings/                        PluginSettings, JsonSettingsStore, SettingsDialog
 │     │  └─ Modules/                         IFeatureModule, ModuleContext
 │     ├─ Viewer/
@@ -205,12 +205,12 @@ AIMarkdownPlusPlus.sln
 │     │  ├─ RenderScheduler.cs
 │     │  ├─ ScrollSync.cs
 │     │  ├─ ExtensionFilter.cs
-│     │  └─ Export/                          HtmlExporter, PdfExporter, ClipboardHtmlExporter, CfHtml
+│     │  └─ Export/                          ViewerExports (흐름), HtmlExporter, PdfExporter, CfHtml
 │     ├─ Chat/
 │     │  └─ ChatModule.cs                    1단계에서는 자리만
 │     └─ assets/                             빌드 시 출력 폴더로 복사
 │        ├─ index.html
-│        ├─ css/   app.css (색 변수와 틀. 테마는 변수만 바꾼다), markdown.css, print.css (module-4)
+│        ├─ css/   base.css (색 변수와 글꼴. 테마는 변수만 바꾼다), app.css (패널 틀), markdown.css, print.css, export.css (내보낸 HTML 전용)
 │        ├─ js/    bridge.js, app.js, viewer.js, chat.js
 │        ├─ vendor/highlight/                highlight.min.js, github.min.css, github-dark.min.css
 │        └─ licenses/
@@ -423,15 +423,22 @@ public sealed class DocumentInfo
 
 - 탭 바는 HTML 안에 있다. `aiEnabled`가 거짓이면 탭 바 전체를 숨긴다 (탭이 하나뿐이므로).
 - 1단계의 채팅 탭은 "준비 중" 문구만 보여준다.
-- AI를 끄면 "채팅 열기" 메뉴 항목을 플러그인 메뉴에서 뺀다 (`RemoveMenu`). 켜면 다시 넣는다. 항목 조작에 실패하면 비활성화(회색)로 대신한다.
+- AI를 끄면 "채팅 열기" 메뉴 항목을 플러그인 메뉴에서 뺀다 (`RemoveMenu`). 켜면 원래 자리에 다시 넣는다 (`InsertMenu`). 플러그인 하위 메뉴를 찾지 못하면 비활성화(회색)로 대신한다. Notepad++가 메뉴를 만든 뒤(`NPPN_READY`)부터 적용한다.
+- "채팅 열기"는 패널을 열고 `ActiveTab`을 `chat`으로 바꾼다.
+- 채팅 탭에 있는 동안 온 스크롤 위치는 미리보기 탭으로 돌아올 때 적용한다.
 
 **내보내기 (FR-07)**
 
 | 기능 | 방법 |
 |------|------|
-| HTML | 웹의 `AimdppExport.getHtml()`을 `ExecuteScriptAsync`로 호출해 하이라이팅이 적용되고 `no-export` 요소가 빠진 본문을 받는다. 테마 CSS, highlight.js 테마 CSS, 사용자 CSS를 `<style>`로 넣은 단일 파일을 쓴다. 항상 라이트 테마로 내보낸다 |
-| PDF | `CoreWebView2.PrintToPdfAsync`. 용지, 방향, 여백은 설정값을 `CoreWebView2PrintSettings`로 옮긴다. `print.css`가 탭 바와 버튼을 숨기고 라이트 테마를 강제한다 |
-| HTML 클립보드 복사 | HTML 내보내기와 같은 문서를 CF_HTML 형식과 일반 텍스트로 함께 클립보드에 넣는다 |
+| HTML | 웹의 `AimdppExport.snapshot()`을 `ExecuteScriptAsync`로 호출해 `{ ready, html }`을 받는다. `html`은 하이라이팅이 적용되고 `no-export` 요소가 빠진 본문이며, 이미지 주소는 문서에 적힌 원래 값으로 되돌려져 있다. `base.css`, `markdown.css`, highlight.js 라이트 테마, `export.css`, 사용자 CSS를 순서대로 `<style>`에 넣은 단일 파일을 쓴다. 항상 라이트 테마다 |
+| PDF | `CoreWebView2.PrintToPdfAsync`. 용지, 방향, 여백은 설정값을 `CoreWebView2PrintSettings`로 옮긴다(용지 크기는 세로 기준, 가로는 방향 값으로). `print.css`가 탭 바와 버튼을 숨기고 본문 전체가 페이지를 따라 흐르게 하며, `base.css`의 `@media print`가 라이트 색을 강제한다. 채팅 탭을 보고 있어도 미리보기 본문을 인쇄한다 |
+| HTML 클립보드 복사 | HTML 내보내기와 같은 문서에 조각 표시를 넣어 CF_HTML 형식(UTF-8 바이트)으로, Markdown 원문을 일반 텍스트로 함께 클립보드에 넣는다 |
+
+- 내보내려면 미리보기가 열려 있고 현재 문서의 본문이 그려져 있어야 한다. 아니면 안내 메시지를 보여준다 (안내 화면은 내보내지 않는다).
+- 내보낸 HTML에는 `default-src 'none'; style-src 'unsafe-inline'; img-src * data: file:` CSP를 넣는다. 패널에서 실행되지 않던 문서 안의 스크립트가 내보낸 파일에서 실행되지 않게 하려는 것이다 (module-4에서 추가).
+- highlight.js 테마는 `<link>`의 `media` 값으로 고른다. 다크일 때 라이트 테마는 `print`, 다크 테마는 `screen`이 되어 PDF에는 라이트가 쓰인다.
+- Viewer는 WebView2 타입을 직접 쓰지 않는다. `IWebPage`(`EvaluateAsync`, `PrintToPdfAsync`)로 요청한다.
 
 저장 대화상자의 기본 파일 이름은 현재 문서 이름에 확장자만 바꾼 것이고, 기본 폴더는 현재 문서 폴더다.
 
@@ -556,6 +563,7 @@ public sealed class ModuleContext
     public INppHost Host { get; }
     public IEditorGateway Editor { get; }
     public IWebBridge Web { get; }                     // On(type, handler), Post(type, payload)
+    public IWebPage Page { get; }                      // EvaluateAsync, PrintToPdfAsync (내보내기)
     public ISettingsStore Settings { get; }
     public IClipboardService Clipboard { get; }
     public IDialogService Dialogs { get; }
@@ -696,6 +704,8 @@ JS는 1단계에서 자동 테스트를 두지 않는다. 로직을 C# 쪽에 �
 | 20 | `CfHtml` | 한글이 든 HTML | 헤더의 오프셋이 UTF-8 바이트 기준으로 맞음 |
 | 21 | `HtmlExporter` | 본문과 CSS 조립 | 단일 파일, 외부 참조 없음, `no-export` 요소 없음 |
 | 22 | `PdfExporter` | 설정 → 인쇄 설정 변환 | 용지 크기와 여백이 인치로 맞게 변환됨 |
+| 22-1 | `ViewerExports` (가짜 구현으로) | 저장 위치 묻기, 취소, 본문 없음, 실패, 내보낸 뒤 열기 | 기본 이름과 폴더, 파일 없음, 안내, 오류 메시지, 설정대로 |
+| 22-2 | `SettingsDialog` (화면에 띄우지 않고) | 설정 → 창 → 설정 | 모든 값 일치, 창에 없는 항목은 그대로 |
 | 23 | `DocResourceHandler` | `../img/a.png`, 이미지가 아닌 확장자, 없는 파일 | 응답, 404, 404 |
 | 24 | `ArchitectureTests` | `Viewer/` 소스의 `using` | `Chat`, `Core`, `Infrastructure.Npp` 없음 |
 | 25 | `ArchitectureTests` | `Chat/` 소스의 `using` | `Viewer` 없음 |
@@ -752,7 +762,7 @@ JS는 1단계에서 자동 테스트를 두지 않는다. 로직을 C# 쪽에 �
 | `tests/samples/large.md` | 1MB 이상. 저장소에 넣지 않는다. 확인할 때 `basic.md`를 이어 붙여 만든다 |
 | `tests/samples/sub/smoke.md` | `scripts/smoke-test.ps1`이 여는 문서. 표, 코드 블록, 상위 폴더 이미지, 스크롤할 수 있을 만큼의 문단 150개 |
 
-**smoke test가 확인하는 것** (`SmokeProbe.cs`): 렌더링과 하이라이팅 → 에디터를 120줄로 스크롤 → `ExecuteScriptAsync`로 웹의 테마, 배경색, 본문 글자 간격, 뷰어 맨 위에 걸친 블록의 줄 번호를 읽는다. 뷰어 맨 위의 블록이 에디터 맨 위의 줄을 담고 있어야 통과한다. `-SettingsJson`으로 설정을 넣고 `-Expect`로 로그에 있어야 할 내용을 정규식으로 지정할 수 있다 (다크 테마, 사용자 CSS, 동기화 끄기 확인에 쓴다).
+**smoke test가 확인하는 것** (`SmokeProbe.cs`): 렌더링과 하이라이팅 → 에디터를 120줄로 스크롤 → `ExecuteScriptAsync`로 웹의 테마, 배경색, 본문 글자 간격, 뷰어 맨 위에 걸친 블록의 줄 번호를 읽는다. 뷰어 맨 위의 블록이 에디터 맨 위의 줄을 담고 있어야 통과한다. 이어서 메뉴 명령과 같은 경로로 HTML과 PDF를 설정 폴더에 내보내고, AI 설정을 뒤집었다 되돌려 "채팅 열기" 메뉴 항목이 빠지고 다시 들어가는지 로그에 남긴다. `-SettingsJson`으로 설정을 넣고 `-Expect`로 로그에 있어야 할 내용을 정규식으로 지정할 수 있다 (다크 테마, 사용자 CSS, 동기화 끄기 확인에 쓴다).
 
 ---
 
@@ -875,7 +885,7 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 | ~~테스트 프로젝트가 export 처리된 DLL을 참조할 수 있는지~~ | 해결 (module-0): export는 `dist/`에만 하고 테스트는 `bin/`의 관리 DLL을 참조한다 |
 | ~~`.example` 가상 호스트 이름에서 첫 로드 지연이 없는지~~ | 해결 (module-0): WebView2 준비부터 `app.ready` 수신까지 약 0.2초 |
 | ~~`Markdig.Signed` 1.6과 그 의존 DLL 4개가 `AssemblyResolve`로 버전 불일치 없이 로드되는지~~ | 해결 (module-2): 포터블 Notepad++에서 렌더링까지 확인. 원본 플러그인을 함께 설치한 상태에서도 통과했다. 단, 원본의 패널을 실제로 연 상태(원본의 Markdig가 올라온 상태)는 §8.4의 1번에서 직접 확인한다 |
-| 도킹 패널 안의 WebView2에서 키 입력과 포커스가 정상인지 (2단계 채팅 입력창에 중요) | 미확인. 자동으로 확인할 방법이 없어 module-1에서 확인하지 못했다. 입력 요소가 처음 생기는 module-4(설정 UI)에서 직접 눌러 확인한다 |
+| 도킹 패널 안의 WebView2에서 키 입력과 포커스가 정상인지 (2단계 채팅 입력창에 중요) | 미확인. 설정 창은 WebView2가 아니라 WinForms 창으로 만들어서 module-4에서도 확인할 기회가 없었다. 1단계의 패널에는 입력 요소가 없다. §8.3의 수동 확인 때 코드 블록의 "복사" 버튼을 Tab과 Enter로 눌러 보는 것으로 확인한다 |
 | 원본 `README.md`, `appveyor.yml`, `_config.yml`, `licenses/`(원본 의존 라이브러리 라이선스)의 정리 | module-5 |
 | 회사 PC의 Notepad++ 버전과 WebView2 런타임 설치 여부 | module-5 이전 |
 
@@ -890,3 +900,4 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 | 0.3 | 2026-12-10 | module-1 결과 반영: `app.initialized` 메시지 추가, 키 입력·포커스 확인을 module-4로 미룸 | tawool83 |
 | 0.4 | 2026-12-10 | module-2 결과 반영: `viewer.rendered`·`viewer.imageFailed` 메시지 추가, 문서 이미지 주소 형식 확정, highlight.js 번들 구성, Markdig 로드 확인 | tawool83 |
 | 0.5 | 2026-12-10 | module-3 결과 반영: `viewer.render`의 `firstLine`을 `scroll`로 교체, `viewer.scrollTo`에 `lineCount` 추가, 스크롤 동기화 세부 규칙, CSS 파일 구성, smoke test 확인 범위 | tawool83 |
+| 0.6 | 2026-12-10 | module-4 결과 반영: `IWebPage` 추가, 내보내기 세부(스냅샷, CSS 구성, 내보낸 HTML의 CSP, 클립보드의 일반 텍스트), 메뉴 항목 숨기기 방식, CSS 파일 구성, smoke test 확인 범위 | tawool83 |
