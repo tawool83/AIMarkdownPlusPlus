@@ -14,17 +14,23 @@ let activeTab = 'viewer';
 function applyTheme(theme, css) {
   const dark = theme === 'dark';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.getElementById('hljs-light').disabled = dark;
-  document.getElementById('hljs-dark').disabled = !dark;
+  // 다크여도 인쇄(PDF)에는 라이트 하이라이팅을 쓴다.
+  document.getElementById('hljs-light').media = dark ? 'print' : 'all';
+  document.getElementById('hljs-dark').media = dark ? 'screen' : 'not all';
   customCss.textContent = typeof css === 'string' ? css : '';
 }
 
 function showTab(tab) {
   // AI가 꺼져 있으면 채팅 탭이 없으므로 항상 미리보기다.
+  const previous = activeTab;
   activeTab = aiEnabled && TABS.includes(tab) ? tab : 'viewer';
 
   for (const name of TABS) {
     document.getElementById('tab-' + name).hidden = name !== activeTab;
+  }
+  // 숨겨져 있던 탭은 스크롤 위치를 다시 잡아야 한다 (viewer.js).
+  if (previous !== activeTab) {
+    window.dispatchEvent(new CustomEvent('aimdpp:tabshown', { detail: activeTab }));
   }
   for (const button of tabBar.querySelectorAll('.tab')) {
     button.classList.toggle('active', button.dataset.tab === activeTab);

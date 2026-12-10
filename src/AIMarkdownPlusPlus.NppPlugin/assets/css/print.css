@@ -1,0 +1,56 @@
+/* PDF로 내보내기(PrintToPdf)와 인쇄. Design Ref: §4.3 내보내기
+   화면에서는 본문 영역만 스크롤되지만, 인쇄에서는 본문 전체가 페이지를 따라 흘러야 한다.
+   라이트 색은 base.css의 @media print가 강제한다. */
+
+@media print {
+  html, body {
+    height: auto;
+  }
+
+  body {
+    display: block;
+  }
+
+  .no-export {
+    display: none !important;
+  }
+
+  /* 채팅 탭을 보고 있었더라도 미리보기 본문을 인쇄한다 */
+  #tab-chat {
+    display: none !important;
+  }
+
+  #tab-viewer,
+  #tab-viewer[hidden] {
+    display: block !important;
+    overflow: visible;
+  }
+
+  #content {
+    max-width: none;
+    padding: 0;
+  }
+
+  /* 화면에서는 가로 스크롤이지만 종이에서는 잘리므로 줄을 바꾼다 */
+  #content pre {
+    overflow: visible;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  #content table {
+    display: table;
+    width: auto;
+    overflow: visible;
+  }
+
+  #content img,
+  #content tr {
+    break-inside: avoid;
+  }
+
+  #content h1, #content h2, #content h3,
+  #content h4, #content h5, #content h6 {
+    break-after: avoid;
+  }
+}

@@ -1,0 +1,14 @@
+/* 내보낸 HTML 파일에만 들어가는 스타일. 패널에서는 쓰지 않는다. */
+
+body {
+  padding: 24px 32px;
+}
+
+#content {
+  margin: 0 auto;
+}
+
+@media print {
+  body { padding: 0; }
+  #content { max-width: none; }
+}

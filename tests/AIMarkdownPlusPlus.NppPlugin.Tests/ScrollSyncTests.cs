@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Modules;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
@@ -109,6 +110,12 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             }
         }
 
+        private sealed class FakePage : IWebPage
+        {
+            public Task<string> EvaluateAsync(string expression) { return Task.FromResult<string>(null); }
+            public Task<bool> PrintToPdfAsync(string path, PdfPrintOptions options) { return Task.FromResult(false); }
+        }
+
         private sealed class FakeSettings : ISettingsStore
         {
             public PluginSettings Current { get; } = new PluginSettings();
@@ -170,7 +177,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             // 변환을 그 자리에서 돌려서 타이머만 터뜨리면 결과가 전달되게 한다.
             _module = new ViewerModule(action => action());
             _module.Initialize(new ModuleContext(
-                _host, _editor, _web, _settings, new FakeClipboard(), new FakeDialogs(), _ui));
+                _host, _editor, _web, new FakePage(), _settings, new FakeClipboard(), new FakeDialogs(), _ui));
         }
 
         /// <summary>패널을 열고 첫 렌더링까지 마친다.</summary>

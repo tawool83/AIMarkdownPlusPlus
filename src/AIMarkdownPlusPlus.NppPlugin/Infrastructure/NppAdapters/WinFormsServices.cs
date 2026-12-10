@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Text;
 using System.Windows.Forms;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
@@ -25,8 +27,10 @@ namespace AIMarkdownPlusPlus.Infrastructure.NppAdapters
 
         public void SetHtml(string cfHtml, string plainText)
         {
+            // CF_HTML은 UTF-8 바이트이고 헤더의 오프셋도 바이트 기준이다.
+            // 문자열로 넘기면 인코딩을 WinForms에 맡기게 되므로 바이트를 직접 넣는다.
             var data = new DataObject();
-            data.SetData(DataFormats.Html, cfHtml ?? "");
+            data.SetData(DataFormats.Html, new MemoryStream(Encoding.UTF8.GetBytes((cfHtml ?? "") + "\0")));
             data.SetData(DataFormats.UnicodeText, plainText ?? "");
             Clipboard.SetDataObject(data, true);
         }

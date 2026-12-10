@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using AIMarkdownPlusPlus.Chat;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
@@ -21,7 +22,7 @@ namespace AIMarkdownPlusPlus
     /// Design Ref: §2.3 — Infrastructure, Viewer, Chat을 모두 참조할 수 있는 유일한 곳이다.
     /// Design Ref: §9.2 — 객체를 직접 만들어 생성자로 넘긴다. DI 컨테이너는 쓰지 않는다.
     ///
-    /// 하는 일: 객체 생성, 메뉴 등록, Notepad++ 알림을 정규화해 모듈로 분배,
+    /// 하는 일: 객체 생성, 메뉴 등록과 메뉴 명령 처리, Notepad++ 알림을 정규화해 모듈로 분배,
     /// app.* 메시지(초기 상태, 탭, 테마) 처리.
     /// </summary>
     internal sealed class PluginRoot
@@ -34,6 +35,9 @@ namespace AIMarkdownPlusPlus
         private readonly List<IFeatureModule> _modules = new List<IFeatureModule>();
 
         private int _togglePanelCommand;
+        private int _openChatCommand;
+        private int _syncScrollCommand;
+        private bool _menuReady;
         private string _configDirectory;
         private JsonSettingsStore _settings;
         private NppHost _host;
@@ -74,16 +78,13 @@ namespace AIMarkdownPlusPlus
 
             var editor = new EditorGateway();
             var context = new ModuleContext(
-                _host, editor, _router, _settings,
+                _host, editor, _router, new WebPageProxy(() => _webHost), _settings,
                 new ClipboardService(), new DialogService(), _ui);
 
             _viewer = new ViewerModule();
             if (IsSmokeTest)
             {
-                _smokeProbe = new SmokeProbe(
-                    _ui, editor,
-                    () => _webHost != null ? _webHost.Core : null,
-                    () => _settings.Current.SyncScroll);
+                _smokeProbe = new SmokeProbe(_ui, editor, context.Page, _viewer, _settings, _configDirectory);
                 _viewer.Rendered += _smokeProbe.OnViewerRendered;
             }
             _modules.Add(_viewer);
@@ -96,8 +97,17 @@ namespace AIMarkdownPlusPlus
 
             _settings.Changed += OnSettingsChanged;
 
+            // Design Ref: §5.1 플러그인 메뉴. 기본 단축키는 지정하지 않는다 (원본의 Ctrl+Shift+M과 겹치지 않게).
             _togglePanelCommand = NppSession.AddCommand("미리보기 열기/닫기", TogglePanel);
+            _openChatCommand = NppSession.AddCommand("채팅 열기", OpenChat);
             NppSession.AddSeparator();
+            _syncScrollCommand = NppSession.AddCommand("스크롤 동기화", ToggleSyncScroll, _settings.Current.SyncScroll);
+            NppSession.AddSeparator();
+            NppSession.AddCommand("HTML로 내보내기...", () => RunExport("ExportHtml", () => _viewer.ExportHtmlAsync()));
+            NppSession.AddCommand("PDF로 내보내기...", () => RunExport("ExportPdf", () => _viewer.ExportPdfAsync()));
+            NppSession.AddCommand("HTML로 클립보드에 복사", () => RunExport("CopyHtml", () => _viewer.CopyHtmlAsync()));
+            NppSession.AddSeparator();
+            NppSession.AddCommand("설정...", ShowSettings);
             NppSession.AddCommand("정보", ShowAbout);
         }
 
@@ -142,6 +152,9 @@ namespace AIMarkdownPlusPlus
             {
                 Logger.Info("Notepad++ ready");
                 normalized = new NppNotification(NppNotificationKind.Ready);
+                // 이제 Notepad++가 메뉴를 만들었다. 설정에 맞게 맞춘다.
+                _menuReady = true;
+                SafeCall.Run("PluginRoot.SyncMenu", () => SyncMenu(_settings.Current));
                 if (IsSmokeTest) TogglePanel();
             }
             else
@@ -183,25 +196,31 @@ namespace AIMarkdownPlusPlus
         {
             SafeCall.Run("PluginRoot.TogglePanel", () =>
             {
-                if (_panel == null) CreatePanel();
-
-                if (_panel.IsShown)
+                if (_panel != null && _panel.IsShown)
                 {
                     _panel.HidePanel();
                     OnPanelVisibilityChanged(false);
                     return;
                 }
 
-                _panel.ShowPanel();
-                OnPanelVisibilityChanged(true);
-
-                _webHost.RetryIfFailed();
-                if (_webHost.State == WebViewState.NotStarted)
-                {
-                    // 결과는 호스트가 로그와 안내문으로 남긴다.
-                    var ignored = _webHost.InitializeAsync();
-                }
+                ShowPanel();
             });
+        }
+
+        private void ShowPanel()
+        {
+            if (_panel == null) CreatePanel();
+            if (_panel.IsShown) return;
+
+            _panel.ShowPanel();
+            OnPanelVisibilityChanged(true);
+
+            _webHost.RetryIfFailed();
+            if (_webHost.State == WebViewState.NotStarted)
+            {
+                // 결과는 호스트가 로그와 안내문으로 남긴다.
+                var ignored = _webHost.InitializeAsync();
+            }
         }
 
         private void CreatePanel()
@@ -277,6 +296,7 @@ namespace AIMarkdownPlusPlus
         {
             SafeCall.Run("PluginRoot.OnSettingsChanged", () =>
             {
+                SyncMenu(settings);
                 if (_webHost != null) _webHost.ApplyDevToolsSetting();
 
                 _lastTheme = ResolveTheme(settings);
@@ -312,16 +332,83 @@ namespace AIMarkdownPlusPlus
 
         // ── 메뉴 명령 ────────────────────────────────────────────────────────
 
+        /// <summary>
+        /// 메뉴를 설정에 맞춘다: 스크롤 동기화의 체크 표시, "채팅 열기"의 유무.
+        /// Design Ref: §4.3 탭과 AI 토글 — AI가 꺼져 있으면 "채팅 열기"를 메뉴에서 뺀다.
+        /// </summary>
+        private void SyncMenu(PluginSettings settings)
+        {
+            if (!_menuReady) return;
+
+            NppSession.SetCommandChecked(_syncScrollCommand, settings.SyncScroll);
+            PluginMenu.SetCommandVisible(_openChatCommand, _togglePanelCommand, settings.AiEnabled);
+        }
+
+        /// <summary>패널을 열고 채팅 탭으로 간다.</summary>
+        private void OpenChat()
+        {
+            SafeCall.Run("PluginRoot.OpenChat", () =>
+            {
+                // 메뉴에서 빠져 있어도 단축키로는 불릴 수 있다.
+                if (!_settings.Current.AiEnabled) return;
+
+                ShowPanel();
+                if (_settings.Current.ActiveTab != PluginSettings.ChatTab)
+                {
+                    _settings.Update(settings => settings.ActiveTab = PluginSettings.ChatTab);
+                }
+            });
+        }
+
+        private void ToggleSyncScroll()
+        {
+            SafeCall.Run("PluginRoot.ToggleSyncScroll", () =>
+                _settings.Update(settings => settings.SyncScroll = !settings.SyncScroll));
+        }
+
+        /// <summary>
+        /// 내보내기는 비동기로 돈다. 실패는 뷰어 모듈이 사용자에게 알리므로 여기서는 시작만 한다.
+        /// </summary>
+        private static void RunExport(string name, Func<Task> export)
+        {
+            SafeCall.Run("PluginRoot." + name, () =>
+            {
+                Task task = export();
+                task.ContinueWith(
+                    finished => Logger.Error("Export task failed: " + name, finished.Exception),
+                    TaskContinuationOptions.OnlyOnFaulted);
+            });
+        }
+
+        private void ShowSettings()
+        {
+            SafeCall.Run("PluginRoot.ShowSettings", () =>
+            {
+                using (var dialog = new SettingsDialog(_settings.Current))
+                {
+                    if (dialog.ShowDialog(new NppWindow()) != DialogResult.OK) return;
+                    _settings.Update(dialog.ApplyTo);
+                }
+            });
+        }
+
         private void ShowAbout()
         {
             SafeCall.Run("PluginRoot.ShowAbout", () =>
             {
                 MessageBox.Show(
                     new NppWindow(),
-                    PluginInfo.Name + " " + PluginInfo.Version + "\r\n\r\n" +
-                    "Notepad++용 Markdown 뷰어 + AI 채팅 플러그인.\r\n" +
-                    "MarkdownViewer++ (Savas Ziplies, MIT)에서 출발했습니다.",
-                    PluginInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    PluginInfo.Name + " " + PluginInfo.Version + "\r\n" +
+                    "Notepad++용 Markdown 뷰어 + AI 채팅 플러그인\r\n\r\n" +
+                    "MarkdownViewer++ (Savas Ziplies, MIT)에서 출발했습니다.\r\n\r\n" +
+                    "사용한 라이브러리\r\n" +
+                    "  Markdig (BSD-2-Clause)\r\n" +
+                    "  highlight.js (BSD-3-Clause)\r\n" +
+                    "  Microsoft Edge WebView2 SDK (BSD-3-Clause)\r\n" +
+                    "  Newtonsoft.Json (MIT)\r\n" +
+                    "  NppCSharpPluginPack (Apache-2.0)\r\n\r\n" +
+                    "설정과 로그: " + _configDirectory,
+                    PluginInfo.Name + " 정보", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
         }
     }

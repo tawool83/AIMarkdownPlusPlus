@@ -1,0 +1,241 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+using AIMarkdownPlusPlus.Infrastructure.Hosting;
+
+namespace AIMarkdownPlusPlus.Infrastructure.Settings
+{
+    /// <summary>
+    /// 설정 창. Design Ref: §5.1 — 디자이너 없이 코드로 만든 모달 WinForms 창이다.
+    ///
+    /// 쓰는 법: 현재 설정으로 만들고, ShowDialog가 OK를 돌려주면 ApplyTo로 설정에 옮긴다.
+    /// 취소하면 아무것도 바뀌지 않는다. 설정 창에 없는 항목(ActiveTab, DevToolsEnabled 등)은 건드리지 않는다.
+    /// </summary>
+    internal sealed class SettingsDialog : Form
+    {
+        private static readonly string[] ThemeNames = { "Notepad++ 따라가기", "라이트", "다크" };
+        private static readonly string[] OrientationNames = { "세로", "가로" };
+        private static readonly string[] MarginNames = { "왼쪽", "위", "오른쪽", "아래" };
+
+        private readonly ComboBox _theme = NewDropDown();
+        private readonly CheckBox _syncScroll = NewCheckBox("스크롤 동기화");
+        private readonly TextBox _extensions = new TextBox { Width = 260 };
+        private readonly CheckBox _includeNewFiles = NewCheckBox("저장 전 새 문서도 미리보기");
+        private readonly TextBox _customCss = new TextBox
+        {
+            Multiline = true,
+            AcceptsReturn = true,
+            AcceptsTab = true,
+            WordWrap = false,
+            ScrollBars = ScrollBars.Both,
+            Font = new Font("Consolas", 9F),
+            Size = new Size(380, 150),
+        };
+
+        private readonly ComboBox _orientation = NewDropDown();
+        private readonly ComboBox _pageSize = NewDropDown();
+        private readonly NumericUpDown[] _margins = new NumericUpDown[4];
+        private readonly CheckBox _openPdf = NewCheckBox("PDF를 내보낸 뒤 열기");
+        private readonly CheckBox _openHtml = NewCheckBox("HTML을 내보낸 뒤 열기");
+
+        private readonly CheckBox _aiEnabled = NewCheckBox("AI 기능 사용");
+
+        public SettingsDialog(PluginSettings current)
+        {
+            if (current == null) throw new ArgumentNullException(nameof(current));
+
+            Text = PluginInfo.Name + " 설정";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            Padding = new Padding(10);
+
+            _theme.Items.AddRange(ThemeNames);
+            _orientation.Items.AddRange(OrientationNames);
+            foreach (object size in Enum.GetValues(typeof(PdfPageSize))) _pageSize.Items.Add(size.ToString());
+            for (int i = 0; i < _margins.Length; i++)
+            {
+                _margins[i] = new NumericUpDown { Minimum = 0, Maximum = 100, Width = 56 };
+            }
+
+            var tabs = new TabControl { Size = new Size(530, 340), Margin = new Padding(0, 0, 0, 8) };
+            tabs.TabPages.Add(BuildGeneralPage());
+            tabs.TabPages.Add(BuildExportPage());
+            tabs.TabPages.Add(BuildAiPage());
+
+            var ok = new Button { Text = "확인", DialogResult = DialogResult.OK, Size = new Size(84, 26) };
+            var cancel = new Button { Text = "취소", DialogResult = DialogResult.Cancel, Size = new Size(84, 26) };
+            var buttons = new FlowLayoutPanel
+            {
+                FlowDirection = FlowDirection.RightToLeft,
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+            };
+            buttons.Controls.Add(cancel);
+            buttons.Controls.Add(ok);
+
+            var layout = new TableLayoutPanel
+            {
+                ColumnCount = 1,
+                RowCount = 2,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill,
+            };
+            layout.Controls.Add(tabs, 0, 0);
+            layout.Controls.Add(buttons, 0, 1);
+            Controls.Add(layout);
+
+            AcceptButton = ok;
+            CancelButton = cancel;
+
+            Fill(current);
+        }
+
+        /// <summary>창의 값을 설정에 옮긴다. ISettingsStore.Update 안에서 부른다.</summary>
+        public void ApplyTo(PluginSettings settings)
+        {
+            settings.Theme = (ThemeMode)Math.Max(_theme.SelectedIndex, 0);
+            settings.SyncScroll = _syncScroll.Checked;
+            settings.FileExtensions = _extensions.Text.Trim();
+            settings.IncludeNewFiles = _includeNewFiles.Checked;
+            settings.CustomCss = _customCss.Text.Replace("\r\n", "\n");
+
+            settings.PdfOrientation = (PdfOrientation)Math.Max(_orientation.SelectedIndex, 0);
+            settings.PdfPageSize = (PdfPageSize)Enum.Parse(typeof(PdfPageSize), (string)_pageSize.SelectedItem);
+            var margins = new int[_margins.Length];
+            for (int i = 0; i < margins.Length; i++) margins[i] = (int)_margins[i].Value;
+            settings.PdfMarginsMm = margins;
+            settings.OpenPdfAfterExport = _openPdf.Checked;
+            settings.OpenHtmlAfterExport = _openHtml.Checked;
+
+            settings.AiEnabled = _aiEnabled.Checked;
+        }
+
+        private void Fill(PluginSettings settings)
+        {
+            _theme.SelectedIndex = (int)settings.Theme;
+            _syncScroll.Checked = settings.SyncScroll;
+            _extensions.Text = settings.FileExtensions ?? "";
+            _includeNewFiles.Checked = settings.IncludeNewFiles;
+            // 여러 줄 입력란은 CRLF만 줄바꿈으로 보여준다.
+            _customCss.Text = (settings.CustomCss ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n");
+
+            _orientation.SelectedIndex = (int)settings.PdfOrientation;
+            _pageSize.SelectedItem = settings.PdfPageSize.ToString();
+            for (int i = 0; i < _margins.Length; i++)
+            {
+                int value = settings.PdfMarginsMm != null && settings.PdfMarginsMm.Length == _margins.Length
+                    ? settings.PdfMarginsMm[i]
+                    : 5;
+                _margins[i].Value = Math.Max(_margins[i].Minimum, Math.Min(_margins[i].Maximum, value));
+            }
+            _openPdf.Checked = settings.OpenPdfAfterExport;
+            _openHtml.Checked = settings.OpenHtmlAfterExport;
+
+            _aiEnabled.Checked = settings.AiEnabled;
+        }
+
+        // ── 화면 구성 ────────────────────────────────────────────────────────
+
+        private TabPage BuildGeneralPage()
+        {
+            TableLayoutPanel grid = NewGrid();
+            AddRow(grid, "테마", _theme);
+            AddRow(grid, null, _syncScroll);
+            AddRow(grid, "미리보기할 확장자", _extensions);
+            AddRow(grid, null, NewHint("쉼표로 구분합니다 (예: md, markdown). 비워 두면 모든 파일을 미리보기합니다."));
+            AddRow(grid, null, _includeNewFiles);
+            AddRow(grid, "사용자 CSS", _customCss);
+            return NewPage("일반", grid);
+        }
+
+        private TabPage BuildExportPage()
+        {
+            var margins = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+            for (int i = 0; i < _margins.Length; i++)
+            {
+                margins.Controls.Add(new Label
+                {
+                    Text = MarginNames[i],
+                    AutoSize = true,
+                    Margin = new Padding(i == 0 ? 0 : 8, 6, 2, 0),
+                });
+                margins.Controls.Add(_margins[i]);
+            }
+
+            TableLayoutPanel grid = NewGrid();
+            AddRow(grid, "PDF 방향", _orientation);
+            AddRow(grid, "PDF 용지", _pageSize);
+            AddRow(grid, "PDF 여백 (mm)", margins);
+            AddRow(grid, null, _openPdf);
+            AddRow(grid, null, _openHtml);
+            return NewPage("내보내기", grid);
+        }
+
+        private TabPage BuildAiPage()
+        {
+            TableLayoutPanel grid = NewGrid();
+            AddRow(grid, null, _aiEnabled);
+            AddRow(grid, null, NewHint(
+                "켜면 패널에 채팅 탭이, 메뉴에 \"채팅 열기\"가 나타납니다.\r\n" +
+                "채팅 기능과 공급자 설정은 다음 단계에서 추가됩니다."));
+            return NewPage("AI", grid);
+        }
+
+        private static TabPage NewPage(string title, Control content)
+        {
+            var page = new TabPage(title) { Padding = new Padding(10), UseVisualStyleBackColor = true };
+            page.Controls.Add(content);
+            return page;
+        }
+
+        private static TableLayoutPanel NewGrid()
+        {
+            var grid = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Top };
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            return grid;
+        }
+
+        private static void AddRow(TableLayoutPanel grid, string label, Control control)
+        {
+            int row = grid.RowCount++;
+            grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            if (label != null)
+            {
+                grid.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(0, 7, 10, 0) }, 0, row);
+            }
+            control.Margin = new Padding(0, 3, 0, 5);
+            grid.Controls.Add(control, 1, row);
+        }
+
+        private static ComboBox NewDropDown()
+        {
+            return new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
+        }
+
+        private static CheckBox NewCheckBox(string text)
+        {
+            return new CheckBox { Text = text, AutoSize = true };
+        }
+
+        private static Label NewHint(string text)
+        {
+            return new Label
+            {
+                Text = text,
+                AutoSize = true,
+                MaximumSize = new Size(320, 0),
+                ForeColor = SystemColors.GrayText,
+            };
+        }
+    }
+}

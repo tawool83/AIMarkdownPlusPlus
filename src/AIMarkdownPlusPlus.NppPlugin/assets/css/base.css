@@ -1,0 +1,45 @@
+/* 색 변수와 기본 글꼴. 패널(index.html)과 내보낸 HTML이 함께 쓴다.
+   Design Ref: §4.3 테마 - <html data-theme="dark"> 특성 하나로 색 변수만 바뀐다.
+   내보낸 HTML에는 data-theme이 없으므로 항상 라이트다. */
+
+:root {
+  --bg: #ffffff;
+  --fg: #24292f;
+  --muted: #6a737d;
+  --border: #d0d7de;
+  --surface: #f6f8fa;
+  --accent: #0969da;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #1e1e1e;
+  --fg: #d4d4d4;
+  --muted: #8b949e;
+  --border: #3c3c3c;
+  --surface: #252526;
+  --accent: #4da3ff;
+  color-scheme: dark;
+}
+
+/* 인쇄와 PDF는 항상 라이트다. 위의 라이트 값과 같게 유지한다. */
+@media print {
+  :root[data-theme="dark"] {
+    --bg: #ffffff;
+    --fg: #24292f;
+    --muted: #6a737d;
+    --border: #d0d7de;
+    --surface: #f6f8fa;
+    --accent: #0969da;
+    color-scheme: light;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: "Segoe UI", "Malgun Gothic", sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+}

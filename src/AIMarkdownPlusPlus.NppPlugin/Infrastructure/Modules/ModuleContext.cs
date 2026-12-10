@@ -13,6 +13,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
             INppHost host,
             IEditorGateway editor,
             IWebBridge web,
+            IWebPage page,
             ISettingsStore settings,
             IClipboardService clipboard,
             IDialogService dialogs,
@@ -21,6 +22,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
             Host = host ?? throw new ArgumentNullException(nameof(host));
             Editor = editor ?? throw new ArgumentNullException(nameof(editor));
             Web = web ?? throw new ArgumentNullException(nameof(web));
+            Page = page ?? throw new ArgumentNullException(nameof(page));
             Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             Clipboard = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
             Dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
@@ -32,6 +34,9 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
         public IEditorGateway Editor { get; }
 
         public IWebBridge Web { get; }
+
+        /// <summary>웹 페이지에 결과를 기다리는 요청을 보낸다 (내보내기).</summary>
+        public IWebPage Page { get; }
 
         public ISettingsStore Settings { get; }
 

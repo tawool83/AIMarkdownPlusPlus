@@ -17,6 +17,8 @@ const copyButtons = new Map();
 // 스크롤 동기화: data-line이 붙은 최상위 블록(문서 순서 = 줄 번호 순서)과 마지막으로 받은 위치.
 let anchors = [];
 let lastTarget = null;
+// 스크롤 동기화가 꺼져 있을 때, 탭을 떠났다가 돌아와도 보던 위치를 지키기 위한 값.
+let savedScrollTop = 0;
 
 /** 문서가 가리키는 로컬 이미지를 호스트가 응답하는 주소로 바꾼다. http(s)와 data 주소는 그대로 둔다. */
 function rewriteImages(root) {
@@ -220,6 +222,37 @@ on('viewer.scrollTo', (payload) => {
   lastTarget = payload;
   scrollToTarget(payload);
 });
+
+scroller.addEventListener('scroll', () => {
+  if (!scroller.hidden) savedScrollTop = scroller.scrollTop;
+}, { passive: true });
+
+// 미리보기 탭이 다시 보이게 됐다. 숨겨져 있는 동안에는 위치를 잴 수 없어서 미뤄 둔 스크롤을 적용한다.
+window.addEventListener('aimdpp:tabshown', (event) => {
+  if (event.detail !== 'viewer') return;
+  if (lastTarget) {
+    scrollToTarget(lastTarget);
+  } else {
+    scroller.scrollTop = savedScrollTop;
+  }
+});
+
+// 내보내기: 호스트가 ExecuteScript로 부른다. Design Ref: §4.3 내보내기
+// 화면의 본문에서 버튼과 라벨(no-export)을 빼고, 이미지 주소를 문서에 적힌 원래 값으로 되돌린다.
+window.AimdppExport = {
+  snapshot() {
+    const clone = content.cloneNode(true);
+    for (const element of clone.querySelectorAll('.no-export')) element.remove();
+    for (const img of clone.querySelectorAll('img[data-source]')) {
+      img.setAttribute('src', img.dataset.source);
+      img.removeAttribute('data-source');
+    }
+    for (const element of clone.querySelectorAll('[data-line]')) element.removeAttribute('data-line');
+
+    // 안내 화면(확장자 필터, 오류)은 내보낼 본문이 아니다.
+    return { ready: lastDocKey !== null, html: clone.innerHTML };
+  },
+};
 
 on('viewer.codeCopied', (payload) => {
   const button = copyButtons.get(payload.blockId);

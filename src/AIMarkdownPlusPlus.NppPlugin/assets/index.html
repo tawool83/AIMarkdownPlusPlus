@@ -6,11 +6,13 @@
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; script-src https://app.aimdpp.example; style-src https://app.aimdpp.example 'unsafe-inline'; img-src https://doc.aimdpp.example https: data:; font-src https://app.aimdpp.example">
   <title>AIMarkdownPlusPlus</title>
+  <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="css/markdown.css">
-  <!-- 테마에 맞는 쪽만 켠다 (app.js) -->
-  <link rel="stylesheet" href="vendor/highlight/github.min.css" id="hljs-light">
-  <link rel="stylesheet" href="vendor/highlight/github-dark.min.css" id="hljs-dark" disabled>
+  <link rel="stylesheet" href="css/print.css">
+  <!-- 테마에 맞는 쪽만 화면에 쓴다. 인쇄(PDF)는 항상 라이트다. media 값은 app.js가 바꾼다 -->
+  <link rel="stylesheet" href="vendor/highlight/github.min.css" id="hljs-light" media="all">
+  <link rel="stylesheet" href="vendor/highlight/github-dark.min.css" id="hljs-dark" media="not all">
   <!-- 사용자 CSS. 기본 스타일 뒤에 적용된다 (Design Ref: §4.3 테마) -->
   <style id="custom-css"></style>
 </head>

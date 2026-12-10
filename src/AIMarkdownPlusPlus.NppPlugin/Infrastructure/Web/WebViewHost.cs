@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -62,8 +63,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
 
         public static string DocOrigin => "https://" + PluginInfo.DocHost;
 
-        /// <summary>WebView2 코어. 준비되지 않았으면 null. 내보내기(PDF, 스크립트 실행)에 쓴다.</summary>
-        public CoreWebView2 Core => State == WebViewState.Ready && _web != null ? _web.CoreWebView2 : null;
+        /// <summary>WebView2 코어. 준비되지 않았으면 null.</summary>
+        private CoreWebView2 Core => State == WebViewState.Ready && _web != null ? _web.CoreWebView2 : null;
 
         /// <summary>웹에서 보낸 메시지(JSON 문자열).</summary>
         public event Action<string> MessageReceived;
@@ -161,6 +162,39 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
             CoreWebView2 core = Core;
             if (core == null) return;
             core.PostWebMessageAsJson(json);
+        }
+
+        /// <summary>JavaScript 식을 평가해 결과를 JSON 문자열로 돌려준다. 준비되지 않았으면 null.</summary>
+        public async Task<string> EvaluateAsync(string expression)
+        {
+            CoreWebView2 core = Core;
+            if (core == null) return null;
+            return await core.ExecuteScriptAsync(expression);
+        }
+
+        /// <summary>
+        /// 지금 화면의 페이지를 PDF로 저장한다. Design Ref: §4.3 내보내기
+        /// 화면에만 필요한 요소를 빼고 라이트 테마로 바꾸는 일은 print.css가 한다.
+        /// </summary>
+        public async Task<bool> PrintToPdfAsync(string path, PdfPrintOptions options)
+        {
+            CoreWebView2 core = Core;
+            if (core == null || _environment == null) return false;
+
+            CoreWebView2PrintSettings settings = _environment.CreatePrintSettings();
+            settings.Orientation = options.Landscape
+                ? CoreWebView2PrintOrientation.Landscape
+                : CoreWebView2PrintOrientation.Portrait;
+            settings.PageWidth = options.PageWidthInches;
+            settings.PageHeight = options.PageHeightInches;
+            settings.MarginLeft = options.MarginLeftInches;
+            settings.MarginTop = options.MarginTopInches;
+            settings.MarginRight = options.MarginRightInches;
+            settings.MarginBottom = options.MarginBottomInches;
+            settings.ShouldPrintBackgrounds = true;   // 코드 블록과 표의 배경색
+            settings.ShouldPrintHeaderAndFooter = false;
+
+            return await core.PrintToPdfAsync(path, settings);
         }
 
         /// <summary>웹 페이지가 정상적으로 준비됐음을 알린다. 연속 실패 횟수를 되돌린다.</summary>

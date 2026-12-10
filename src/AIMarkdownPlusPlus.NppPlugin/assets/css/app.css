@@ -1,25 +1,4 @@
-/* 앱 틀: 색 변수, 탭 바, 탭 패널.
-   테마는 <html data-theme>에 따라 아래 변수만 바뀐다. 본문 스타일은 markdown.css에 있다. */
-
-:root {
-  --bg: #ffffff;
-  --fg: #24292f;
-  --muted: #6a737d;
-  --border: #d0d7de;
-  --surface: #f6f8fa;
-  --accent: #0969da;
-  color-scheme: light;
-}
-
-:root[data-theme="dark"] {
-  --bg: #1e1e1e;
-  --fg: #d4d4d4;
-  --muted: #8b949e;
-  --border: #3c3c3c;
-  --surface: #252526;
-  --accent: #4da3ff;
-  color-scheme: dark;
-}
+/* 패널의 틀: 탭 바와 탭 패널의 배치. 색 변수와 글꼴은 base.css, 본문 스타일은 markdown.css에 있다. */
 
 html, body {
   height: 100%;
@@ -30,11 +9,6 @@ html, body {
 body {
   display: flex;
   flex-direction: column;
-  background: var(--bg);
-  color: var(--fg);
-  font-family: "Segoe UI", "Malgun Gothic", sans-serif;
-  font-size: 14px;
-  line-height: 1.6;
 }
 
 [hidden] {

@@ -18,6 +18,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 설정 창(SettingsDialog)을 화면에 띄우지 않고 값의 왕복만 검사한다 -->
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\AIMarkdownPlusPlus.NppPlugin\AIMarkdownPlusPlus.NppPlugin.csproj" />
     <ProjectReference Include="..\..\src\AIMarkdownPlusPlus.Core\AIMarkdownPlusPlus.Core.csproj" />
   </ItemGroup>

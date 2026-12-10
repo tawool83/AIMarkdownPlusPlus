@@ -1,8 +1,10 @@
 using System;
+using System.Threading.Tasks;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using AIMarkdownPlusPlus.Infrastructure.Modules;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
+using AIMarkdownPlusPlus.Viewer.Export;
 using Newtonsoft.Json.Linq;
 
 namespace AIMarkdownPlusPlus.Viewer
@@ -12,7 +14,7 @@ namespace AIMarkdownPlusPlus.Viewer
     ///
     /// Notepad++ 알림을 받아 렌더링을 예약하고 결과를 웹으로 보낸다.
     /// 코드 복사와 링크 열기 요청을 처리한다.
-    /// 에디터가 스크롤되면 뷰어를 같은 줄로 옮긴다. 내보내기는 module-4에서 들어온다.
+    /// 에디터가 스크롤되면 뷰어를 같은 줄로 옮긴다. 내보내기는 Export/ViewerExports가 맡는다.
     /// </summary>
     public sealed class ViewerModule : IFeatureModule
     {
@@ -24,6 +26,7 @@ namespace AIMarkdownPlusPlus.Viewer
         private readonly Action<Action> _runBackground;
         private ModuleContext _context;
         private RenderScheduler _scheduler;
+        private ViewerExports _exports;
         private bool _panelVisible;
         private string _lastDocKey;
         private string _lastHtml;
@@ -54,6 +57,9 @@ namespace AIMarkdownPlusPlus.Viewer
             _context = context;
             _scheduler = new RenderScheduler(
                 context.Ui.CreateTimer(), context.Ui, Capture, _renderer.Render, Deliver, _runBackground);
+
+            // 안내 화면이 아니라 현재 문서의 본문이 그려져 있을 때만 내보낸다.
+            _exports = new ViewerExports(context, () => _panelVisible && context.Web.IsReady && !_scrollSuspended);
 
             context.Web.On("viewer.copyCode", OnCopyCode);
             context.Web.On("viewer.openLink", OnOpenLink);
@@ -128,6 +134,24 @@ namespace AIMarkdownPlusPlus.Viewer
         public void Shutdown()
         {
             if (_scheduler != null) _scheduler.Dispose();
+        }
+
+        // ── 내보내기 (메뉴 명령) ─────────────────────────────────────────────
+        // 결과와 실패는 ViewerExports가 사용자에게 알린다. path가 null이면 저장 위치를 묻는다.
+
+        public Task ExportHtmlAsync(string path = null)
+        {
+            return _exports.ExportHtmlAsync(path);
+        }
+
+        public Task ExportPdfAsync(string path = null)
+        {
+            return _exports.ExportPdfAsync(path);
+        }
+
+        public Task CopyHtmlAsync()
+        {
+            return _exports.CopyHtmlAsync();
         }
 
         // ── 렌더링 ───────────────────────────────────────────────────────────

@@ -1,10 +1,11 @@
 using System;
+using System.IO;
+using System.Threading.Tasks;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using AIMarkdownPlusPlus.Infrastructure.NppAdapters;
-using AIMarkdownPlusPlus.Infrastructure.Web;
+using AIMarkdownPlusPlus.Viewer;
 using Kbg.NppPluginNET.PluginInfrastructure;
-using Microsoft.Web.WebView2.Core;
 using Newtonsoft.Json.Linq;
 
 namespace AIMarkdownPlusPlus
@@ -13,7 +14,8 @@ namespace AIMarkdownPlusPlus
     /// scripts/smoke-test.ps1이 쓰는 자동 확인. 환경 변수 AIMDPP_SMOKE=1일 때만 만들어진다.
     ///
     /// 순서: 첫 렌더링 보고를 받는다 → 에디터를 문서 중간으로 스크롤한다 →
-    /// 웹 페이지의 상태(테마, 사용자 CSS, 뷰어의 스크롤 위치)를 읽어 로그에 남긴다 → Notepad++를 닫는다.
+    /// 웹 페이지의 상태(테마, 사용자 CSS, 뷰어의 스크롤 위치)를 읽어 로그에 남긴다 →
+    /// 설정 폴더에 smoke-export.html과 smoke-export.pdf를 내보낸다 → Notepad++를 닫는다.
     /// 결과는 로그의 "SMOKE PASS" 또는 "SMOKE FAIL: 이유" 한 줄이다.
     /// </summary>
     internal sealed class SmokeProbe
@@ -39,25 +41,34 @@ namespace AIMarkdownPlusPlus
     theme: document.documentElement.dataset.theme,
     background: getComputedStyle(document.body).backgroundColor,
     letterSpacing: getComputedStyle(content).letterSpacing,
+    viewerHidden: scroller.hidden,
     scrollTop: Math.round(scroller.scrollTop),
     line: line,
     next: next
   };
 })()";
 
+        public const string ExportBaseName = "smoke-export";
+
         private readonly IUiDispatcher _ui;
         private readonly IEditorGateway _editor;
-        private readonly Func<CoreWebView2> _core;
-        private readonly Func<bool> _syncScroll;
+        private readonly IWebPage _page;
+        private readonly ViewerModule _viewer;
+        private readonly ISettingsStore _settings;
+        private readonly string _outputDirectory;
         private IUiTimer _timer;
         private string _renderProblem;
 
-        public SmokeProbe(IUiDispatcher ui, IEditorGateway editor, Func<CoreWebView2> core, Func<bool> syncScroll)
+        public SmokeProbe(
+            IUiDispatcher ui, IEditorGateway editor, IWebPage page, ViewerModule viewer,
+            ISettingsStore settings, string outputDirectory)
         {
             _ui = ui;
             _editor = editor;
-            _core = core;
-            _syncScroll = syncScroll;
+            _page = page;
+            _viewer = viewer;
+            _settings = settings;
+            _outputDirectory = outputDirectory;
         }
 
         /// <summary>웹이 본문을 그렸다. 첫 보고에서만 확인을 시작한다.</summary>
@@ -91,21 +102,21 @@ namespace AIMarkdownPlusPlus
         {
             try
             {
-                CoreWebView2 core = _core();
-                if (core == null)
+                // 객체를 돌려주면 그 JSON 문자열이 온다.
+                string json = await _page.EvaluateAsync(Script);
+                if (json == null)
                 {
                     Finish("the web view is not ready");
                     return;
                 }
+                JObject state = JObject.Parse(json);
 
-                // 객체를 돌려주면 그 JSON 문자열이 온다.
-                JObject state = JObject.Parse(await core.ExecuteScriptAsync(Script));
-
-                bool sync = _syncScroll();
+                bool sync = _settings.Current.SyncScroll;
                 int editorLine = _editor.GetFirstVisibleDocLine();
                 int viewerLine = (int)state["line"];
                 int nextLine = (int)state["next"];
                 int scrollTop = (int)state["scrollTop"];
+                bool viewerHidden = (bool)state["viewerHidden"];
 
                 Logger.Info("Smoke probe: theme=" + (string)state["theme"] +
                             ", background=" + (string)state["background"] +
@@ -114,9 +125,17 @@ namespace AIMarkdownPlusPlus
                             ", editorLine=" + editorLine +
                             ", viewerLine=" + viewerLine +
                             ", nextLine=" + nextLine +
-                            ", scrollTop=" + scrollTop);
+                            ", scrollTop=" + scrollTop +
+                            ", viewerHidden=" + viewerHidden);
 
-                Finish(_renderProblem ?? ScrollProblem(sync, editorLine, viewerLine, nextLine, scrollTop));
+                // 채팅 탭을 보고 있으면 미리보기의 위치를 잴 수 없다. 그때는 스크롤 확인을 건너뛴다.
+                string scrollProblem = viewerHidden
+                    ? null
+                    : ScrollProblem(sync, editorLine, viewerLine, nextLine, scrollTop);
+                string exportProblem = await ExportAsync();
+                ToggleAi();
+
+                Finish(_renderProblem ?? scrollProblem ?? exportProblem);
             }
             catch (Exception ex)
             {
@@ -138,6 +157,35 @@ namespace AIMarkdownPlusPlus
 
             bool contains = viewerLine <= editorLine && (nextLine < 0 || editorLine < nextLine);
             return contains ? null : "the viewer is not at the editor's line";
+        }
+
+        /// <summary>메뉴 명령과 같은 경로로 HTML과 PDF를 내보낸다. 저장 위치만 묻지 않고 정해 준다.</summary>
+        private async Task<string> ExportAsync()
+        {
+            string html = Path.Combine(_outputDirectory, ExportBaseName + ".html");
+            string pdf = Path.Combine(_outputDirectory, ExportBaseName + ".pdf");
+            File.Delete(html);
+            File.Delete(pdf);
+
+            await _viewer.ExportHtmlAsync(html);
+            await _viewer.ExportPdfAsync(pdf);
+
+            long htmlBytes = File.Exists(html) ? new FileInfo(html).Length : 0;
+            long pdfBytes = File.Exists(pdf) ? new FileInfo(pdf).Length : 0;
+            Logger.Info("Smoke export: html=" + htmlBytes + " bytes, pdf=" + pdfBytes + " bytes");
+
+            if (htmlBytes == 0) return "the HTML export wrote nothing";
+            if (pdfBytes == 0) return "the PDF export wrote nothing";
+            return null;
+        }
+
+        /// <summary>
+        /// AI 설정을 뒤집었다가 되돌린다. "채팅 열기" 메뉴 항목이 빠지고 다시 들어가는 것이 로그에 남는다.
+        /// </summary>
+        private void ToggleAi()
+        {
+            _settings.Update(settings => settings.AiEnabled = !settings.AiEnabled);
+            _settings.Update(settings => settings.AiEnabled = !settings.AiEnabled);
         }
 
         private static void Finish(string problem)
