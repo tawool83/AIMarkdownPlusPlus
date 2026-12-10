@@ -406,7 +406,8 @@ namespace AIMarkdownPlusPlus
                     "  highlight.js (BSD-3-Clause)\r\n" +
                     "  Microsoft Edge WebView2 SDK (BSD-3-Clause)\r\n" +
                     "  Newtonsoft.Json (MIT)\r\n" +
-                    "  NppCSharpPluginPack (Apache-2.0)\r\n\r\n" +
+                    "  NppCSharpPluginPack (Apache-2.0)\r\n" +
+                    "라이선스 전문: " + System.IO.Path.Combine(PluginInfo.PluginDirectory, "licenses") + "\r\n\r\n" +
                     "설정과 로그: " + _configDirectory,
                     PluginInfo.Name + " 정보", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });

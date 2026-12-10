@@ -12,7 +12,7 @@
       <!-- WPF용 WebView2 DLL과 문서 파일은 배포하지 않는다 -->
       <StageFile Include="$(OutDir)*.dll" Exclude="$(OutDir)Microsoft.Web.WebView2.Wpf.dll;$(OutDir)$(TargetFileName)" />
       <StageAsset Include="$(OutDir)assets\**\*" />
-      <StageLicense Include="$(RepoRoot)LICENSE;$(RepoRoot)LICENSE.md" />
+      <StageLicense Include="$(RepoRoot)licenses\*" />
       <StageNativeLoader Include="$(OutDir)runtimes\win-x64\native\WebView2Loader.dll" Condition="!Exists('$(OutDir)WebView2Loader.dll')" />
     </ItemGroup>
 
@@ -20,7 +20,8 @@
     <MakeDir Directories="$(StageDir)" />
     <Copy SourceFiles="@(StageFile);@(StageNativeLoader)" DestinationFolder="$(StageDir)" />
     <Copy SourceFiles="@(StageAsset)" DestinationFolder="$(StageDir)assets\%(RecursiveDir)" />
-    <Copy SourceFiles="@(StageLicense)" DestinationFolder="$(StageDir)" />
+    <Copy SourceFiles="$(RepoRoot)LICENSE" DestinationFolder="$(StageDir)" />
+    <Copy SourceFiles="@(StageLicense)" DestinationFolder="$(StageDir)licenses\" />
 
     <CallTarget Targets="ExportNativeFunctions" />
 
