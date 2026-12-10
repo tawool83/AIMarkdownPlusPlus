@@ -134,7 +134,7 @@ SCN_MODIFIED (UI 스레드)
   → ViewerModule: 갱신 예약 (디바운스 150ms)
   → 타이머 만료 (UI 스레드): IEditorGateway.GetText(), 순번 n 부여
   → Task.Run: MarkdownRenderer.Render(text) → html
-  → UI 스레드로 복귀: 순번 n이 최신이면 router.Post("viewer.render", { html, seq, docKey, firstLine })
+  → UI 스레드로 복귀: 순번 n이 최신이면 router.Post("viewer.render", { html, seq, docKey, scroll })
   → viewer.js: #content.innerHTML 교체 → 코드 블록 하이라이팅·버튼 부착 → 스크롤 위치 복원
 ```
 
@@ -151,7 +151,8 @@ SCN_MODIFIED (UI 스레드)
 
 ```
 SCN_UPDATEUI (SC_UPDATE_V_SCROLL) → IEditorGateway.GetFirstVisibleDocLine()
-  → router.Post("viewer.scrollTo", { line, ratio })
+  → ScrollSync.Compute(첫 줄, 줄 수, 화면 줄 수) → 줄이 직전과 다르면
+  → router.Post("viewer.scrollTo", { line, ratio, lineCount })
   → viewer.js: data-line이 line 이하인 마지막 블록과 다음 블록 사이를 보간해 scrollTop 설정
 ```
 
@@ -188,6 +189,7 @@ AIMarkdownPlusPlus.sln
 │  └─ AIMarkdownPlusPlus.NppPlugin/          net48, x64, AssemblyName=AIMarkdownPlusPlus
 │     ├─ PluginEntry.cs                      네이티브 export (isUnicode, setInfo, getName, getFuncsArray, beNotified, messageProc)
 │     ├─ PluginRoot.cs                       조립 지점: 설정·호스트·모듈 생성, 메뉴 등록, 알림 분배
+│     ├─ SmokeProbe.cs                       smoke test 전용 확인 (AIMDPP_SMOKE=1일 때만 동작)
 │     ├─ Infrastructure/
 │     │  ├─ Npp/                             최신 연동 템플릿 원본 (수정하지 않는다)
 │     │  ├─ Hosting/                         PluginInfo, AssemblyLoader, Logger, SafeCall
@@ -208,7 +210,7 @@ AIMarkdownPlusPlus.sln
 │     │  └─ ChatModule.cs                    1단계에서는 자리만
 │     └─ assets/                             빌드 시 출력 폴더로 복사
 │        ├─ index.html
-│        ├─ css/   app.css, theme-light.css, theme-dark.css, print.css
+│        ├─ css/   app.css (색 변수와 틀. 테마는 변수만 바꾼다), markdown.css, print.css (module-4)
 │        ├─ js/    bridge.js, app.js, viewer.js, chat.js
 │        ├─ vendor/highlight/                highlight.min.js, github.min.css, github-dark.min.css
 │        └─ licenses/
@@ -350,9 +352,9 @@ public sealed class DocumentInfo
 | `app.init` | `{ theme, customCss, aiEnabled, activeTab, pluginName, version }` | `app.ready`에 대한 응답. 초기 상태 전체 |
 | `app.theme` | `{ theme, customCss }` | 테마나 사용자 CSS 변경. `theme`은 `light` 또는 `dark` |
 | `app.config` | `{ aiEnabled, activeTab }` | AI 토글 변경, 메뉴에서 탭 전환 |
-| `viewer.render` | `{ html, seq, docKey, firstLine }` | 본문 교체. `docKey`가 바뀌면 스크롤을 `firstLine` 기준으로 새로 잡는다 |
+| `viewer.render` | `{ html, seq, docKey, scroll }` | 본문 교체. `scroll`은 `viewer.scrollTo`의 payload와 같은 모양이고, 스크롤 동기화가 꺼져 있으면 `null`이다. `docKey`가 바뀌면 `scroll` 위치로 가고(없으면 맨 위), 같은 문서면 보던 위치를 지킨다 |
 | `viewer.notice` | `{ kind, text }` | 본문 대신 안내를 보여준다. `kind`는 `filtered`(확장자 필터 제외), `error` |
-| `viewer.scrollTo` | `{ line, ratio }` | 스크롤 동기화 |
+| `viewer.scrollTo` | `{ line, ratio, lineCount }` | 스크롤 동기화. `line`은 에디터 맨 위의 문서 줄(0부터), `lineCount`는 문서의 줄 수 |
 | `viewer.codeCopied` | `{ blockId, ok }` | 복사 결과 |
 
 **웹 → 호스트**
@@ -385,8 +387,13 @@ public sealed class DocumentInfo
 
 - 방향은 에디터 → 뷰어 한쪽이다. 원본과 같다.
 - 줄 번호 기준으로 맞춘다. `data-line`이 있는 블록 중 대상 줄을 감싸는 앞뒤 블록을 찾아 그 사이를 줄 수 비율로 보간한다.
+- 첫 블록 앞은 문서 시작(0줄, 0px)과, 마지막 블록 뒤는 문서 끝(`lineCount`줄, 본문 끝)과 보간한다. 그래서 `lineCount`를 함께 보낸다 (module-3에서 추가).
 - `data-line` 블록이 하나도 없으면 `ratio`(첫 보이는 줄 ÷ 스크롤 가능한 줄 수)로 맞춘다.
 - 줄 바꿈(word wrap)과 접힌 줄을 반영하려고 화면 줄이 아니라 문서 줄(`SCI_DOCLINEFROMVISIBLE`)을 쓴다.
+- 줄이 직전에 보낸 것과 같으면 보내지 않는다.
+- 문서 탭을 바꾼 직후와 안내 화면에서는 보내지 않는다. 화면의 본문이 현재 문서의 것이 아니기 때문이다. 새 문서의 위치는 `viewer.render`의 `scroll`에 담아 본문과 함께 보낸다.
+- 패널을 다시 열거나 설정에서 동기화를 켜면 현재 위치를 한 번 보낸다.
+- 이미지가 로드돼 아래 내용이 밀리면 웹이 마지막으로 받은 위치를 다시 적용한다.
 
 **상대경로 이미지 (FR-08)**
 
@@ -680,6 +687,7 @@ JS는 1단계에서 자동 테스트를 두지 않는다. 로직을 C# 쪽에 �
 | 12 | `ExtensionFilter` | 저장 전 문서, `IncludeNewFiles` 참/거짓 | 설정대로 |
 | 13 | `ExtensionFilter` | 대소문자, 공백, 앞에 점이 붙은 입력 (`.MD, markdown`) | 정규화 후 일치 |
 | 14 | `ScrollSync` | 첫 줄, 마지막 줄, 줄 수 0 | 비율 0, 1, 0. 0으로 나누지 않음 |
+| 14-1 | `ViewerModule` (가짜 구현으로) | 에디터 스크롤, 동기화 꺼짐, 문서 전환 직후, 같은 줄 반복 | 전송, 전송 안 함, 새 본문 뒤에 전송, 한 번만 전송 |
 | 15 | `RenderScheduler` | 연속 변경 5회 | 렌더링 1회 |
 | 16 | `RenderScheduler` | 늦게 끝난 이전 순번 결과 | 버려짐 |
 | 17 | `JsonSettingsStore` | 저장 후 읽기 | 모든 값 일치 |
@@ -742,7 +750,9 @@ JS는 1단계에서 자동 테스트를 두지 않는다. 로직을 C# 쪽에 �
 | `tests/samples/images.md` | `./`, `../`, `https:` 이미지 |
 | `tests/samples/unsafe.md` | `<script>`, `onerror`, `javascript:` 링크 |
 | `tests/samples/large.md` | 1MB 이상. 저장소에 넣지 않는다. 확인할 때 `basic.md`를 이어 붙여 만든다 |
-| `tests/samples/sub/smoke.md` | `scripts/smoke-test.ps1`이 여는 문서. 표, 코드 블록, 상위 폴더 이미지 |
+| `tests/samples/sub/smoke.md` | `scripts/smoke-test.ps1`이 여는 문서. 표, 코드 블록, 상위 폴더 이미지, 스크롤할 수 있을 만큼의 문단 150개 |
+
+**smoke test가 확인하는 것** (`SmokeProbe.cs`): 렌더링과 하이라이팅 → 에디터를 120줄로 스크롤 → `ExecuteScriptAsync`로 웹의 테마, 배경색, 본문 글자 간격, 뷰어 맨 위에 걸친 블록의 줄 번호를 읽는다. 뷰어 맨 위의 블록이 에디터 맨 위의 줄을 담고 있어야 통과한다. `-SettingsJson`으로 설정을 넣고 `-Expect`로 로그에 있어야 할 내용을 정규식으로 지정할 수 있다 (다크 테마, 사용자 CSS, 동기화 끄기 확인에 쓴다).
 
 ---
 
@@ -879,3 +889,4 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 | 0.2 | 2026-12-10 | module-0 결과 반영: export 방식 확정(IL 왕복), 연동 템플릿 출처, 스레드 규칙 구체화, 열린 항목 4건 해결 | tawool83 |
 | 0.3 | 2026-12-10 | module-1 결과 반영: `app.initialized` 메시지 추가, 키 입력·포커스 확인을 module-4로 미룸 | tawool83 |
 | 0.4 | 2026-12-10 | module-2 결과 반영: `viewer.rendered`·`viewer.imageFailed` 메시지 추가, 문서 이미지 주소 형식 확정, highlight.js 번들 구성, Markdig 로드 확인 | tawool83 |
+| 0.5 | 2026-12-10 | module-3 결과 반영: `viewer.render`의 `firstLine`을 `scroll`로 교체, `viewer.scrollTo`에 `lineCount` 추가, 스크롤 동기화 세부 규칙, CSS 파일 구성, smoke test 확인 범위 | tawool83 |
