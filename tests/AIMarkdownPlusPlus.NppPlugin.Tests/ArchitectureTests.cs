@@ -61,7 +61,12 @@ namespace AIMarkdownPlusPlus.Tests
                 "AIMarkdownPlusPlus.Chat",
                 "AIMarkdownPlusPlus.Core",
                 "Kbg.NppPluginNET",
-                "NppDemo");
+                "NppDemo",
+                // §2.3: Infrastructure는 추상화(Abstractions, Modules, Settings, Hosting)만 쓴다.
+                "AIMarkdownPlusPlus.Infrastructure.NppAdapters",
+                "AIMarkdownPlusPlus.Infrastructure.Web",
+                "AIMarkdownPlusPlus.Infrastructure.Docking",
+                "AIMarkdownPlusPlus.Infrastructure.Npp");
         }
 
         [Fact]
@@ -70,7 +75,11 @@ namespace AIMarkdownPlusPlus.Tests
             AssertNoUsing("Chat",
                 "AIMarkdownPlusPlus.Viewer",
                 "Kbg.NppPluginNET",
-                "NppDemo");
+                "NppDemo",
+                "AIMarkdownPlusPlus.Infrastructure.NppAdapters",
+                "AIMarkdownPlusPlus.Infrastructure.Web",
+                "AIMarkdownPlusPlus.Infrastructure.Docking",
+                "AIMarkdownPlusPlus.Infrastructure.Npp");
         }
 
         [Fact]
@@ -95,6 +104,20 @@ namespace AIMarkdownPlusPlus.Tests
 
             Assert.True(violations.Count == 0,
                 "Core가 금지된 어셈블리를 참조합니다: " + string.Join(", ", violations));
+        }
+
+        [Fact]
+        public void Web_assets_use_the_host_names_from_PluginInfo()
+        {
+            // Design Ref: §2.5 — 가상 호스트 이름은 PluginInfo가 기준이다.
+            // CSP(index.html)와 viewer.js에는 값을 넘겨줄 수 없어 사본이 있다. 어긋나면 여기서 잡는다.
+            string assets = Path.Combine(PluginSourceRoot(), "assets");
+            string index = File.ReadAllText(Path.Combine(assets, "index.html"));
+            string viewer = File.ReadAllText(Path.Combine(assets, "js", "viewer.js"));
+
+            Assert.Contains("https://" + AIMarkdownPlusPlus.Infrastructure.Hosting.PluginInfo.AppHost, index);
+            Assert.Contains("https://" + AIMarkdownPlusPlus.Infrastructure.Hosting.PluginInfo.DocHost, index);
+            Assert.Contains("'https://" + AIMarkdownPlusPlus.Infrastructure.Hosting.PluginInfo.DocHost + "'", viewer);
         }
 
         [Fact]

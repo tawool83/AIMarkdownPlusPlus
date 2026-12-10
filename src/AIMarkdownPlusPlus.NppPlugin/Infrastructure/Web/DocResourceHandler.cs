@@ -36,6 +36,10 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
     /// 문서 폴더 밖(../images/a.png)을 가리킬 수 없기 때문이다.
     ///
     /// Design Ref: §7 — 이미지 확장자만 응답한다. 그 밖의 파일은 찾지 못한 것으로 처리한다.
+    /// Design Ref: §7 네트워크 — 문서가 가리킨 네트워크 공유(\\host\share, file://host/)에는 연결하지 않는다.
+    /// 문서 자체가 공유 폴더에 있을 때만 같은 공유 안의 이미지를 허용한다.
+    ///
+    /// Resolve는 파일이 있는지 확인하므로 UI 스레드 밖에서 부른다.
     /// </summary>
     internal static class DocResourceHandler
     {
@@ -93,6 +97,10 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                 }
 
                 string fullPath = Path.GetFullPath(path);
+                if (IsNetworkPath(fullPath) && !IsOnSameShare(fullPath, baseDirectory))
+                {
+                    return DocResource.NotFound;
+                }
 
                 string contentType;
                 if (!ContentTypes.TryGetValue(Path.GetExtension(fullPath), out contentType))
@@ -111,6 +119,21 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
             {
                 return DocResource.NotFound;
             }
+        }
+
+        private static bool IsNetworkPath(string fullPath)
+        {
+            return fullPath.StartsWith(@"\\", StringComparison.Ordinal);
+        }
+
+        private static bool IsOnSameShare(string fullPath, string baseDirectory)
+        {
+            if (string.IsNullOrEmpty(baseDirectory)) return false;
+
+            string baseRoot = Path.GetPathRoot(Path.GetFullPath(baseDirectory));
+            if (string.IsNullOrEmpty(baseRoot) || !IsNetworkPath(baseRoot)) return false;
+
+            return string.Equals(Path.GetPathRoot(fullPath), baseRoot, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>요청 주소의 p 매개변수를 꺼내 디코딩한다.</summary>

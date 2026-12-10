@@ -47,6 +47,12 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
 
         public string CustomCss { get; set; } = "";
 
+        /// <summary>
+        /// 문서의 http(s) 이미지를 요청할지. 기본값은 꺼짐이다.
+        /// Plan NFR: AI 기능이 꺼져 있으면 외부로 나가는 네트워크 호출이 없다.
+        /// </summary>
+        public bool AllowRemoteImages { get; set; }
+
         public string ActiveTab { get; set; } = ViewerTab;
 
         // 내보내기

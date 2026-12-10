@@ -362,6 +362,34 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.False(DocResourceHandler.Resolve(_docs, Request(source)).Found);
         }
 
+        // Design Ref: §7 네트워크 — 문서가 가리킨 네트워크 공유에는 연결하지 않는다.
+        // 아래 호스트는 실제로 없다. 연결을 시도하면 이 테스트가 몇 초씩 걸린다.
+        [Theory]
+        [InlineData(@"\\aimdpp-no-such-host.invalid\share\a.png")]
+        [InlineData("file://aimdpp-no-such-host.invalid/share/a.png")]
+        [InlineData(@"\\?\C:\Windows\a.png")]
+        public void Network_shares_named_by_the_document_are_not_contacted(string source)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+
+            Assert.False(DocResourceHandler.Resolve(_docs, Request(source)).Found);
+            Assert.False(DocResourceHandler.Resolve(null, Request(source)).Found);
+            Assert.True(watch.ElapsedMilliseconds < 1000, "네트워크에 연결을 시도한 것으로 보입니다.");
+        }
+
+        [Fact]
+        public void A_document_on_a_share_may_not_reach_another_share()
+        {
+            const string baseDirectory = @"\\aimdpp-no-such-host.invalid\docs\notes";
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+
+            Assert.False(DocResourceHandler.Resolve(
+                baseDirectory, Request(@"\\aimdpp-other-host.invalid\docs\a.png")).Found);
+            Assert.False(DocResourceHandler.Resolve(
+                baseDirectory, Request(@"\\aimdpp-no-such-host.invalid\other\a.png")).Found);
+            Assert.True(watch.ElapsedMilliseconds < 1000, "네트워크에 연결을 시도한 것으로 보입니다.");
+        }
+
         [Fact]
         public void A_relative_path_needs_a_document_folder()
         {
@@ -376,6 +404,39 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         public void Requests_in_another_shape_are_not_found(string uri)
         {
             Assert.False(DocResourceHandler.Resolve(_docs, uri).Found);
+        }
+    }
+
+    public class FilteredNoticeTests
+    {
+        // Design Ref: §5.4 안내 화면 — 현재 파일 이름과 설정된 확장자를 보여준다.
+        [Fact]
+        public void The_notice_names_the_file_and_the_configured_extensions()
+        {
+            var settings = new AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings { FileExtensions = " .MD, markdown" };
+
+            string text = ViewerModule.FilteredNotice(new DocumentInfo("1", @"C:\work\notes.txt"), settings);
+
+            Assert.Contains("notes.txt", text);
+            Assert.Contains("markdown, md", text);
+        }
+
+        [Fact]
+        public void An_unsaved_document_gets_its_own_explanation()
+        {
+            var settings = new AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings { IncludeNewFiles = false };
+
+            string text = ViewerModule.FilteredNotice(new DocumentInfo("1", "new 1"), settings);
+
+            Assert.Contains("new 1", text);
+            Assert.Contains("저장 전 새 문서도 미리보기", text);
+        }
+
+        [Fact]
+        public void Remote_images_are_off_by_default()
+        {
+            // Plan NFR: AI 기능이 꺼져 있으면 외부로 나가는 네트워크 호출이 없다.
+            Assert.False(new AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings().AllowRemoteImages);
         }
     }
 

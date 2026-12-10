@@ -22,6 +22,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Hosting
         private static readonly object Gate = new object();
         private static readonly List<string> Pending = new List<string>();
         private static string _path;
+        private static long _size;
 
         public static string FilePath
         {
@@ -37,6 +38,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Hosting
                     Directory.CreateDirectory(directory);
                     _path = Path.Combine(directory, PluginInfo.LogFileName);
                     RotateIfNeeded();
+                    var info = new FileInfo(_path);
+                    _size = info.Exists ? info.Length : 0;
                     if (Pending.Count > 0)
                     {
                         File.AppendAllLines(_path, Pending, Encoding.UTF8);
@@ -75,11 +78,20 @@ namespace AIMarkdownPlusPlus.Infrastructure.Hosting
                         if (Pending.Count < MaxPendingLines) Pending.Add(line.ToString());
                         return;
                     }
-                    File.AppendAllText(_path, line.Append(Environment.NewLine).ToString(), Encoding.UTF8);
+                    // Design Ref: §3.2 — 1MB를 넘으면 넘긴다. 오래 켜 둔 세션에서도 커지지 않게 쓸 때마다 본다.
+                    if (_size >= MaxBytes)
+                    {
+                        RotateIfNeeded();
+                        _size = 0;
+                    }
+
+                    string text = line.Append(Environment.NewLine).ToString();
+                    File.AppendAllText(_path, text, Encoding.UTF8);
+                    _size += Encoding.UTF8.GetByteCount(text);
                 }
                 catch
                 {
-                    // 로그 실패가 Notepad++에 영향을 주면 안 된다.
+                    // 로그 실패가 Notepad++에 영향을 주면 안 된다. 실패를 남길 곳도 없다.
                 }
             }
         }

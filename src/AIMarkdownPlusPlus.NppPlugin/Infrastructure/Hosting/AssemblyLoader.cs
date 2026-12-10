@@ -18,6 +18,9 @@ namespace AIMarkdownPlusPlus.Infrastructure.Hosting
         private static readonly string BaseDirectory =
             Path.GetDirectoryName(typeof(AssemblyLoader).Assembly.Location);
 
+        private static readonly System.Collections.Generic.HashSet<string> Missing =
+            new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         private static bool _installed;
 
         public static void Install()
@@ -37,7 +40,15 @@ namespace AIMarkdownPlusPlus.Infrastructure.Hosting
                 if (simpleName.EndsWith(".resources", StringComparison.OrdinalIgnoreCase)) return null;
 
                 string path = Path.Combine(BaseDirectory, simpleName + ".dll");
-                if (!File.Exists(path)) return null;
+                if (!File.Exists(path))
+                {
+                    // 같은 이름을 여러 번 물어 오므로 한 번만 남긴다.
+                    lock (Missing)
+                    {
+                        if (Missing.Add(simpleName)) Logger.Warn("Dependency not found: " + path);
+                    }
+                    return null;
+                }
 
                 return Assembly.LoadFrom(path);
             }

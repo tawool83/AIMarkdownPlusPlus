@@ -26,7 +26,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
     /// Design Ref: §1.3 — WebView2 런타임이 없어도 Notepad++는 죽지 않고 안내문만 보여준다.
     /// Design Ref: §4.3 — 자산은 가상 호스트에 폴더를 매핑해 제공한다. 외부 네트워크를 쓰지 않는다.
     /// Design Ref: §6.1 — WebView2 프로세스가 죽으면 다시 띄운다. 연속 3회 실패하면 멈춘다.
-    /// Design Ref: §7 — 번들 페이지 밖으로의 이동과 새 창을 막는다.
+    /// Design Ref: §7 — 번들 페이지 밖으로의 이동과 새 창을 막는다. 원격 이미지는 설정으로 허용했을 때만 요청한다.
     ///
     /// UI 스레드에서만 쓴다.
     /// </summary>
@@ -39,6 +39,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
         private readonly string _userDataFolder;
         private readonly Func<bool> _devToolsEnabled;
         private readonly Func<string> _documentDirectory;
+        private readonly Func<bool> _remoteImagesAllowed;
         private CoreWebView2Environment _environment;
         private WebView2 _web;
         private int _consecutiveFailures;
@@ -46,9 +47,12 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
 
         /// <param name="devToolsEnabled">DevTools를 허용할지. 페이지를 띄울 때마다 다시 묻는다.</param>
         /// <param name="documentDirectory">현재 문서의 폴더. 저장 전 문서는 null. 문서 이미지 요청마다 다시 묻는다.</param>
+        /// <param name="remoteImagesAllowed">http(s) 이미지를 요청해도 되는지. 이미지 요청마다 다시 묻는다.</param>
         public WebViewHost(
-            Control parent, string userDataFolder, Func<bool> devToolsEnabled, Func<string> documentDirectory)
+            Control parent, string userDataFolder, Func<bool> devToolsEnabled, Func<string> documentDirectory,
+            Func<bool> remoteImagesAllowed)
         {
+            _remoteImagesAllowed = remoteImagesAllowed ?? (() => false);
             _parent = parent;
             _userDataFolder = userDataFolder;
             _devToolsEnabled = devToolsEnabled ?? (() => false);
@@ -138,6 +142,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
 
                 // Design Ref: §4.3 상대경로 이미지 — 문서 이미지는 요청을 가로채 파일에서 읽어 준다.
                 core.AddWebResourceRequestedFilter(DocOrigin + "/*", CoreWebView2WebResourceContext.All);
+                // Design Ref: §7 네트워크 — 그 밖의 이미지 요청도 보고, 허용하지 않은 원격 이미지는 막는다.
+                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Image);
                 core.WebResourceRequested += OnWebResourceRequested;
 
                 State = WebViewState.Ready;
@@ -249,30 +255,91 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                 CoreWebView2Environment environment = _environment;
                 if (environment == null) return;
 
-                DocResource resource = DocResourceHandler.Resolve(_documentDirectory(), e.Request.Uri);
-                if (resource.Found)
+                string uri = e.Request.Uri;
+                if (uri.StartsWith(DocOrigin + "/", StringComparison.OrdinalIgnoreCase))
                 {
-                    try
-                    {
-                        // 이미지는 크지 않으므로 통째로 읽는다. 파일을 잡고 있지 않아 에디터에서 바로 바꿀 수 있다.
-                        var content = new MemoryStream(File.ReadAllBytes(resource.FilePath));
-                        e.Response = environment.CreateWebResourceResponse(
-                            content, 200, "OK",
-                            "Content-Type: " + resource.ContentType + "\r\nCache-Control: no-store");
-                        return;
-                    }
-                    catch (IOException ex)
-                    {
-                        Logger.Error("Reading a document image failed: " + resource.FilePath, ex);
-                    }
-                    catch (UnauthorizedAccessException ex)
-                    {
-                        Logger.Error("Reading a document image failed: " + resource.FilePath, ex);
-                    }
+                    // 파일 확인과 읽기는 느릴 수 있으므로(네트워크 드라이브) UI 스레드 밖에서 한다.
+                    string directory = _documentDirectory();
+                    CoreWebView2Deferral deferral = e.GetDeferral();
+                    var ignored = RespondWithDocumentImageAsync(e, deferral, environment, directory, uri);
+                    return;
                 }
 
-                e.Response = environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+                // 번들 자산은 가상 호스트 매핑이 응답한다.
+                if (uri.StartsWith(AppOrigin + "/", StringComparison.OrdinalIgnoreCase)) return;
+
+                if (IsRemote(uri) && !_remoteImagesAllowed())
+                {
+                    e.Response = environment.CreateWebResourceResponse(null, 403, "Blocked", "");
+                }
             });
+        }
+
+        private static bool IsRemote(string uri)
+        {
+            return uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                   uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>문서 이미지를 백그라운드에서 읽고, UI 스레드로 돌아와 응답한다.</summary>
+        private async Task RespondWithDocumentImageAsync(
+            CoreWebView2WebResourceRequestedEventArgs e, CoreWebView2Deferral deferral,
+            CoreWebView2Environment environment, string directory, string uri)
+        {
+            try
+            {
+                DocImage image = await Task.Run(() => ReadDocumentImage(directory, uri));
+                if (_disposed) return;
+
+                e.Response = image != null
+                    ? environment.CreateWebResourceResponse(
+                        new MemoryStream(image.Content), 200, "OK",
+                        "Content-Type: " + image.ContentType + "\r\nCache-Control: no-store")
+                    : environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Responding to a document image request failed", ex);
+            }
+            finally
+            {
+                try
+                {
+                    deferral.Complete();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error("Completing a document image request failed", ex);
+                }
+            }
+        }
+
+        private sealed class DocImage
+        {
+            public byte[] Content;
+            public string ContentType;
+        }
+
+        /// <summary>백그라운드 스레드에서 돈다. 찾지 못했거나 읽지 못했으면 null.</summary>
+        private static DocImage ReadDocumentImage(string directory, string uri)
+        {
+            DocResource resource = DocResourceHandler.Resolve(directory, uri);
+            if (!resource.Found) return null;
+
+            try
+            {
+                // 이미지는 크지 않으므로 통째로 읽는다. 파일을 잡고 있지 않아 에디터에서 바로 바꿀 수 있다.
+                return new DocImage
+                {
+                    Content = File.ReadAllBytes(resource.FilePath),
+                    ContentType = resource.ContentType,
+                };
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Logger.Error("Reading a document image failed: " + resource.FilePath, ex);
+                return null;
+            }
         }
 
         private void OnProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
@@ -283,7 +350,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                 Logger.Error("WebView2 process failed: " + e.ProcessFailedKind +
                              " (" + _consecutiveFailures + "/" + MaxConsecutiveFailures + ")");
 
-                if (_consecutiveFailures > MaxConsecutiveFailures)
+                if (_consecutiveFailures >= MaxConsecutiveFailures)
                 {
                     State = WebViewState.Failed;
                     DisposeControl();

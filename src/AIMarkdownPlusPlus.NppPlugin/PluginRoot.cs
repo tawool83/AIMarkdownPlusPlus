@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using AIMarkdownPlusPlus.Chat;
@@ -48,6 +49,7 @@ namespace AIMarkdownPlusPlus
         private ViewerModule _viewer;
         private SmokeProbe _smokeProbe;
         private string _lastTheme;
+        private Exception _startupError;
 
         private PluginRoot()
         {
@@ -63,6 +65,26 @@ namespace AIMarkdownPlusPlus
             Logger.Initialize(_configDirectory);
             Logger.Info(PluginInfo.Name + " " + PluginInfo.Version + " loading from " + PluginInfo.PluginDirectory);
 
+            // Design Ref: §6.1 — 의존 DLL(Markdig, Newtonsoft.Json 등)이 빠져 있어도 메뉴는 등록하고,
+            // 패널을 열면 안내문을 보여준다. 그래서 의존 타입을 쓰는 코드는 CreateServices에 모아 따로 감싼다.
+            // (빠진 DLL의 타입을 쓰는 메서드는 호출되는 순간 예외가 난다.)
+            bool syncScroll = true;
+            try
+            {
+                syncScroll = CreateServices();
+            }
+            catch (Exception ex)
+            {
+                MarkStartupFailed(ex);
+            }
+
+            RegisterMenu(syncScroll);
+        }
+
+        /// <returns>메뉴의 "스크롤 동기화"에 처음 표시할 체크 상태.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private bool CreateServices()
+        {
             _settings = new JsonSettingsStore(_configDirectory);
             _host = new NppHost(_configDirectory);
             _ui = new UiDispatcher();
@@ -96,12 +118,17 @@ namespace AIMarkdownPlusPlus
             }
 
             _settings.Changed += OnSettingsChanged;
+            return _settings.Current.SyncScroll;
+        }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void RegisterMenu(bool syncScroll)
+        {
             // Design Ref: §5.1 플러그인 메뉴. 기본 단축키는 지정하지 않는다 (원본의 Ctrl+Shift+M과 겹치지 않게).
             _togglePanelCommand = NppSession.AddCommand("미리보기 열기/닫기", TogglePanel);
             _openChatCommand = NppSession.AddCommand("채팅 열기", OpenChat);
             NppSession.AddSeparator();
-            _syncScrollCommand = NppSession.AddCommand("스크롤 동기화", ToggleSyncScroll, _settings.Current.SyncScroll);
+            _syncScrollCommand = NppSession.AddCommand("스크롤 동기화", ToggleSyncScroll, syncScroll);
             NppSession.AddSeparator();
             NppSession.AddCommand("HTML로 내보내기...", () => RunExport("ExportHtml", () => _viewer.ExportHtmlAsync()));
             NppSession.AddCommand("PDF로 내보내기...", () => RunExport("ExportPdf", () => _viewer.ExportPdfAsync()));
@@ -109,6 +136,95 @@ namespace AIMarkdownPlusPlus
             NppSession.AddSeparator();
             NppSession.AddCommand("설정...", ShowSettings);
             NppSession.AddCommand("정보", ShowAbout);
+            Logger.Info("Menu registered" + (_startupError != null ? " (startup failed)" : ""));
+        }
+
+        // ── 시작 실패 (Design Ref: §6.1 의존 DLL 로드 실패) ──────────────────
+
+        private void MarkStartupFailed(Exception error)
+        {
+            _startupError = error;
+            _modules.Clear();
+            Logger.Error("Startup failed. A dependency DLL may be missing from " + PluginInfo.PluginDirectory, error);
+        }
+
+        private static bool IsMissingDependency(Exception error)
+        {
+            return error is FileNotFoundException || error is FileLoadException ||
+                   error is TypeLoadException || error is BadImageFormatException;
+        }
+
+        private string StartupErrorText()
+        {
+            return PluginInfo.Name + "을(를) 시작하지 못했습니다.\r\n\r\n" +
+                   "플러그인 폴더의 DLL이 빠졌거나 손상됐을 수 있습니다. 플러그인을 다시 설치해 주세요.\r\n" +
+                   PluginInfo.PluginDirectory + "\r\n\r\n" +
+                   "자세한 내용: " + Logger.FilePath;
+        }
+
+        /// <summary>
+        /// WebView2 호스트를 정리한다. WebView2 DLL이 빠져 있으면 호스트의 타입을 쓰는 것만으로 예외가 나므로
+        /// 그 코드를 따로 떼어 감싼다.
+        /// </summary>
+        private void DisposeWebHost()
+        {
+            try
+            {
+                DisposeWebHostCore();
+            }
+            catch (Exception ex) when (IsMissingDependency(ex))
+            {
+                // 호스트가 WebView2 컨트롤을 만든 적이 없으므로 정리할 것도 없다.
+                // 원인은 MarkStartupFailed가 이미 로그에 남겼다.
+                _webHost = null;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void DisposeWebHostCore()
+        {
+            if (_webHost == null) return;
+
+            _webHost.Dispose();
+            _webHost = null;
+        }
+
+        /// <summary>시작에 실패했으면 알리고 true를 돌려준다. 메뉴 명령의 첫 줄에서 부른다.</summary>
+        private bool StartupFailed()
+        {
+            if (_startupError == null) return false;
+
+            MessageBox.Show(new NppWindow(), StartupErrorText(), PluginInfo.Name,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return true;
+        }
+
+        /// <summary>미리보기 대신 안내문만 있는 패널을 열거나 닫는다.</summary>
+        private void ToggleStartupErrorPanel()
+        {
+            DisposeWebHost();
+            if (_panel == null)
+            {
+                _panel = new DockPanelForm(_togglePanelCommand);
+                _panel.ClosedByUser += () => NppSession.SetCommandChecked(_togglePanelCommand, false);
+            }
+
+            if (_panel.IsShown)
+            {
+                _panel.HidePanel();
+                NppSession.SetCommandChecked(_togglePanelCommand, false);
+                return;
+            }
+
+            _panel.Controls.Clear();
+            _panel.Controls.Add(new Label
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(16),
+                Text = StartupErrorText(),
+            });
+            _panel.ShowPanel();
+            NppSession.SetCommandChecked(_togglePanelCommand, true);
         }
 
         /// <summary>
@@ -117,6 +233,8 @@ namespace AIMarkdownPlusPlus
         /// </summary>
         public void OnNotification(ScNotification notification)
         {
+            if (_startupError != null) return;
+
             uint code = notification.Header.Code;
             NppNotification normalized;
 
@@ -170,7 +288,7 @@ namespace AIMarkdownPlusPlus
             Logger.Info("Shutting down");
             ForEachModule("Shutdown", module => module.Shutdown());
 
-            if (_webHost != null) _webHost.Dispose();
+            DisposeWebHost();
             if (_panel != null) _panel.Dispose();
             if (_ui != null) _ui.Dispose();
         }
@@ -196,17 +314,34 @@ namespace AIMarkdownPlusPlus
         {
             SafeCall.Run("PluginRoot.TogglePanel", () =>
             {
-                if (_panel != null && _panel.IsShown)
+                if (_startupError != null)
                 {
-                    _panel.HidePanel();
-                    OnPanelVisibilityChanged(false);
+                    ToggleStartupErrorPanel();
                     return;
                 }
 
-                ShowPanel();
+                try
+                {
+                    if (_panel != null && _panel.IsShown)
+                    {
+                        _panel.HidePanel();
+                        OnPanelVisibilityChanged(false);
+                        return;
+                    }
+
+                    ShowPanel();
+                }
+                catch (Exception ex) when (IsMissingDependency(ex))
+                {
+                    // WebView2 DLL이 빠진 경우는 패널을 처음 만들 때 드러난다.
+                    MarkStartupFailed(ex);
+                    if (_panel != null && _panel.IsShown) _panel.HidePanel();
+                    ToggleStartupErrorPanel();
+                }
             });
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private void ShowPanel()
         {
             if (_panel == null) CreatePanel();
@@ -223,6 +358,7 @@ namespace AIMarkdownPlusPlus
             }
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private void CreatePanel()
         {
             _panel = new DockPanelForm(_togglePanelCommand);
@@ -232,7 +368,8 @@ namespace AIMarkdownPlusPlus
                 _panel,
                 Path.Combine(_configDirectory, "WebView2"),
                 () => _settings.Current.DevToolsEnabled,
-                () => _host.GetCurrentDocument().Directory);
+                () => _host.GetCurrentDocument().Directory,
+                () => _settings.Current.AllowRemoteImages);
             _webHost.MessageReceived += json => _router.Dispatch(json);
             _webHost.PageLoading += () => _router.Reset();
         }
@@ -349,6 +486,7 @@ namespace AIMarkdownPlusPlus
         {
             SafeCall.Run("PluginRoot.OpenChat", () =>
             {
+                if (StartupFailed()) return;
                 // 메뉴에서 빠져 있어도 단축키로는 불릴 수 있다.
                 if (!_settings.Current.AiEnabled) return;
 
@@ -363,16 +501,21 @@ namespace AIMarkdownPlusPlus
         private void ToggleSyncScroll()
         {
             SafeCall.Run("PluginRoot.ToggleSyncScroll", () =>
-                _settings.Update(settings => settings.SyncScroll = !settings.SyncScroll));
+            {
+                if (StartupFailed()) return;
+                _settings.Update(settings => settings.SyncScroll = !settings.SyncScroll);
+            });
         }
 
         /// <summary>
         /// 내보내기는 비동기로 돈다. 실패는 뷰어 모듈이 사용자에게 알리므로 여기서는 시작만 한다.
         /// </summary>
-        private static void RunExport(string name, Func<Task> export)
+        private void RunExport(string name, Func<Task> export)
         {
             SafeCall.Run("PluginRoot." + name, () =>
             {
+                if (StartupFailed()) return;
+
                 Task task = export();
                 task.ContinueWith(
                     finished => Logger.Error("Export task failed: " + name, finished.Exception),
@@ -384,6 +527,8 @@ namespace AIMarkdownPlusPlus
         {
             SafeCall.Run("PluginRoot.ShowSettings", () =>
             {
+                if (StartupFailed()) return;
+
                 using (var dialog = new SettingsDialog(_settings.Current))
                 {
                     if (dialog.ShowDialog(new NppWindow()) != DialogResult.OK) return;

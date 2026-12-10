@@ -177,11 +177,26 @@ namespace AIMarkdownPlusPlus.Viewer
 
             if (!ExtensionFilter.Includes(document, settings.FileExtensions, settings.IncludeNewFiles))
             {
-                PostNotice("filtered", "이 파일은 미리보기 대상이 아닙니다. 설정의 확장자 필터에서 제외되어 있습니다.");
+                PostNotice("filtered", FilteredNotice(document, settings));
                 return null;
             }
 
             return new RenderJob(document, _context.Editor.GetText());
+        }
+
+        /// <summary>Design Ref: §5.4 안내 화면 — 현재 파일 이름과 설정된 확장자를 보여준다.</summary>
+        internal static string FilteredNotice(DocumentInfo document, PluginSettings settings)
+        {
+            if (document.IsUntitled)
+            {
+                return "저장하지 않은 새 문서(" + document.FileName + ")는 미리보기 대상이 아닙니다. " +
+                       "설정에서 \"저장 전 새 문서도 미리보기\"를 켜면 표시됩니다.";
+            }
+
+            var extensions = new System.Collections.Generic.List<string>(ExtensionFilter.Parse(settings.FileExtensions));
+            extensions.Sort(StringComparer.Ordinal);
+            return document.FileName + " 파일은 미리보기 대상이 아닙니다. " +
+                   "설정의 미리보기할 확장자: " + string.Join(", ", extensions);
         }
 
         /// <summary>UI 스레드에서 변환 결과를 받는다.</summary>
@@ -218,6 +233,7 @@ namespace AIMarkdownPlusPlus.Viewer
                 seq = job.Seq,
                 docKey,
                 scroll,
+                remoteImages = _context.Settings.Current.AllowRemoteImages,
             });
         }
 

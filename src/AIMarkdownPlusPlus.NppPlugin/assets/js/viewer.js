@@ -20,13 +20,31 @@ let lastTarget = null;
 // 스크롤 동기화가 꺼져 있을 때, 탭을 떠났다가 돌아와도 보던 위치를 지키기 위한 값.
 let savedScrollTop = 0;
 
-/** 문서가 가리키는 로컬 이미지를 호스트가 응답하는 주소로 바꾼다. http(s)와 data 주소는 그대로 둔다. */
-function rewriteImages(root) {
+/**
+ * 문서가 가리키는 로컬 이미지를 호스트가 응답하는 주소로 바꾼다. data 주소는 그대로 둔다.
+ * http(s) 이미지는 설정으로 허용했을 때만 그대로 두고, 아니면 주소를 빼고 대체 문구를 보여준다.
+ * (호스트도 같은 요청을 막는다. Design Ref: §7 네트워크)
+ */
+function rewriteImages(root, allowRemote) {
   let count = 0;
   for (const img of root.querySelectorAll('img[src]')) {
     count++;
     const src = img.getAttribute('src');
-    if (/^(https?:|data:)/i.test(src)) continue;
+    if (/^data:/i.test(src)) continue;
+    if (/^(https?:)?\/\//i.test(src)) {
+      if (allowRemote) continue;
+
+      img.dataset.source = src;
+      img.dataset.blocked = 'remote';
+      img.removeAttribute('src');
+      img.removeAttribute('srcset');
+      img.title = '원격 이미지는 설정에서 "원격 이미지 표시"를 켜야 보입니다: ' + src;
+      if (!img.getAttribute('alt')) {
+        img.dataset.altAdded = 'true';
+        img.alt = '원격 이미지 (표시 안 함)';
+      }
+      continue;
+    }
 
     img.dataset.source = src;
     img.setAttribute('src', DOC_ORIGIN + '/r?p=' + encodeURIComponent(src));
@@ -69,6 +87,8 @@ function enhanceCodeBlocks(root) {
     toolbar.className = 'code-toolbar no-export';
 
     if (language) {
+      // 라벨이 코드 첫 줄과 겹치지 않게 위쪽에 자리를 둔다 (markdown.css).
+      wrapper.classList.add('has-lang');
       const label = document.createElement('span');
       label.className = 'code-lang';
       label.textContent = language;
@@ -168,7 +188,7 @@ on('viewer.render', (payload) => {
   template.innerHTML = payload.html;
   const fragment = template.content;
 
-  const images = rewriteImages(fragment);
+  const images = rewriteImages(fragment, payload.remoteImages === true);
   copyButtons.clear();
   const code = enhanceCodeBlocks(fragment);
   watchImages(fragment);
@@ -243,9 +263,19 @@ window.AimdppExport = {
   snapshot() {
     const clone = content.cloneNode(true);
     for (const element of clone.querySelectorAll('.no-export')) element.remove();
+    for (const element of clone.querySelectorAll('.has-lang')) element.classList.remove('has-lang');
     for (const img of clone.querySelectorAll('img[data-source]')) {
       img.setAttribute('src', img.dataset.source);
       img.removeAttribute('data-source');
+      // 화면에서 막아 둔 원격 이미지도 내보낸 파일에는 문서에 적힌 그대로 남긴다.
+      if (img.dataset.blocked) {
+        img.removeAttribute('data-blocked');
+        img.removeAttribute('title');
+        if (img.dataset.altAdded) {
+          img.removeAttribute('data-alt-added');
+          img.removeAttribute('alt');
+        }
+      }
     }
     for (const element of clone.querySelectorAll('[data-line]')) element.removeAttribute('data-line');
 

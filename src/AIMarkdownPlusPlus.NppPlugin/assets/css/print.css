@@ -15,6 +15,11 @@
     display: none !important;
   }
 
+  /* 언어 라벨을 빼므로 라벨 자리도 되돌린다 */
+  #content .code-block.has-lang pre {
+    padding-top: 12px;
+  }
+
   /* 채팅 탭을 보고 있었더라도 미리보기 본문을 인쇄한다 */
   #tab-chat {
     display: none !important;

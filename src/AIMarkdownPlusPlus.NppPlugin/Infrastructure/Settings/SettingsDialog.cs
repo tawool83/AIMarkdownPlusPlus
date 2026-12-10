@@ -21,6 +21,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         private readonly CheckBox _syncScroll = NewCheckBox("스크롤 동기화");
         private readonly TextBox _extensions = new TextBox { Width = 260 };
         private readonly CheckBox _includeNewFiles = NewCheckBox("저장 전 새 문서도 미리보기");
+        private readonly CheckBox _remoteImages = NewCheckBox("원격 이미지 표시");
         private readonly TextBox _customCss = new TextBox
         {
             Multiline = true,
@@ -63,7 +64,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
                 _margins[i] = new NumericUpDown { Minimum = 0, Maximum = 100, Width = 56 };
             }
 
-            var tabs = new TabControl { Size = new Size(530, 340), Margin = new Padding(0, 0, 0, 8) };
+            var tabs = new TabControl { Size = new Size(530, 410), Margin = new Padding(0, 0, 0, 8) };
             tabs.TabPages.Add(BuildGeneralPage());
             tabs.TabPages.Add(BuildExportPage());
             tabs.TabPages.Add(BuildAiPage());
@@ -105,6 +106,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             settings.SyncScroll = _syncScroll.Checked;
             settings.FileExtensions = _extensions.Text.Trim();
             settings.IncludeNewFiles = _includeNewFiles.Checked;
+            settings.AllowRemoteImages = _remoteImages.Checked;
             settings.CustomCss = _customCss.Text.Replace("\r\n", "\n");
 
             settings.PdfOrientation = (PdfOrientation)Math.Max(_orientation.SelectedIndex, 0);
@@ -124,6 +126,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             _syncScroll.Checked = settings.SyncScroll;
             _extensions.Text = settings.FileExtensions ?? "";
             _includeNewFiles.Checked = settings.IncludeNewFiles;
+            _remoteImages.Checked = settings.AllowRemoteImages;
             // 여러 줄 입력란은 CRLF만 줄바꿈으로 보여준다.
             _customCss.Text = (settings.CustomCss ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n");
 
@@ -152,6 +155,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             AddRow(grid, "미리보기할 확장자", _extensions);
             AddRow(grid, null, NewHint("쉼표로 구분합니다 (예: md, markdown). 비워 두면 모든 파일을 미리보기합니다."));
             AddRow(grid, null, _includeNewFiles);
+            AddRow(grid, null, _remoteImages);
+            AddRow(grid, null, NewHint("켜면 문서의 http, https 이미지를 인터넷에서 받아 옵니다. 꺼 두면 외부로 나가는 요청이 없습니다."));
             AddRow(grid, "사용자 CSS", _customCss);
             return NewPage("일반", grid);
         }

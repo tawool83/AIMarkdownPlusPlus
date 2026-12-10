@@ -417,6 +417,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
                 SyncScroll = false,
                 FileExtensions = "md, markdown",
                 IncludeNewFiles = false,
+                AllowRemoteImages = true,
                 CustomCss = "body {\n  color: red;\n}",
                 PdfOrientation = PdfOrientation.Landscape,
                 PdfPageSize = PdfPageSize.Legal,

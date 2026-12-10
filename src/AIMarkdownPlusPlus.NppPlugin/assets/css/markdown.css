@@ -124,13 +124,33 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* 언어 라벨이 있는 블록은 라벨이 첫 줄을 가리지 않게 위를 띄운다 */
+#content .code-block.has-lang pre {
+  padding-top: 28px;
+}
+
+/* 언어 라벨은 항상 보이고(Plan FR-10), 복사 버튼은 마우스를 올리거나 포커스가 갔을 때만 보인다 */
+.code-copy {
   opacity: 0;
   transition: opacity 0.12s;
 }
 
-.code-block:hover .code-toolbar,
-.code-toolbar:focus-within {
+.code-block:hover .code-copy,
+.code-copy:focus,
+.code-copy.done {
   opacity: 1;
+}
+
+/* 설정으로 막아 둔 원격 이미지. 대체 문구만 보인다 */
+#content img[data-blocked] {
+  display: inline-block;
+  padding: 2px 6px;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .code-lang {
