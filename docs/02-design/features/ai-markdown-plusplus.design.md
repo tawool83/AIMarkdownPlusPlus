@@ -212,16 +212,16 @@ AIMarkdownPlusPlus.sln
 │        ├─ index.html
 │        ├─ css/   base.css (색 변수와 글꼴. 테마는 변수만 바꾼다), app.css (패널 틀), markdown.css, print.css, export.css (내보낸 HTML 전용)
 │        ├─ js/    bridge.js, app.js, viewer.js, chat.js
-│        ├─ vendor/highlight/                highlight.min.js, github.min.css, github-dark.min.css
-│        └─ licenses/
+│        └─ vendor/highlight/                highlight.min.js, github.min.css, github-dark.min.css, languages/
 ├─ tests/
 │  └─ AIMarkdownPlusPlus.NppPlugin.Tests/    net48, xUnit
 ├─ build/                                    Directory.Build.props, DllExport.targets, Stage.targets
-├─ scripts/                                  install.ps1
+├─ licenses/                                 원본과 라이브러리의 라이선스 전문. 배포 폴더의 licenses/로 복사된다
+├─ scripts/                                  install.ps1, smoke-test.ps1
 └─ docs/
 ```
 
-원본 `MarkdownViewerPlusPlus/` 폴더는 upstream 병합으로 들어온 뒤 동작 비교용으로 남겨 두고, 1단계 마지막 모듈에서 삭제한다.
+원본 `MarkdownViewerPlusPlus/` 폴더와 원본의 빌드 설정(`MarkdownViewerPlusPlus.sln`, `appveyor.yml`, `_config.yml`, `.github/`)은 module-5에서 삭제했다. git 이력에는 남아 있다.
 
 ### 2.5 빌드와 export 방식
 
@@ -262,8 +262,11 @@ System.Memory.dll 외 3개      (Markdig 1.6이 요구하는 System.Buffers, Sys
                                System.Runtime.CompilerServices.Unsafe)
 WebView2Loader.dll            (x64)
 assets/
-LICENSE, licenses/
+LICENSE                       (이 플러그인, MIT)
+licenses/                     (원본 MarkdownViewer++와 라이브러리의 라이선스 전문, README.md에 목록)
 ```
+
+`scripts/install.ps1`이 이 폴더를 Notepad++의 `plugins` 폴더에 복사한다. Notepad++가 실행 중이면 거부하고, 설정 폴더는 건드리지 않는다.
 
 ---
 
@@ -886,8 +889,9 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 | ~~`.example` 가상 호스트 이름에서 첫 로드 지연이 없는지~~ | 해결 (module-0): WebView2 준비부터 `app.ready` 수신까지 약 0.2초 |
 | ~~`Markdig.Signed` 1.6과 그 의존 DLL 4개가 `AssemblyResolve`로 버전 불일치 없이 로드되는지~~ | 해결 (module-2): 포터블 Notepad++에서 렌더링까지 확인. 원본 플러그인을 함께 설치한 상태에서도 통과했다. 단, 원본의 패널을 실제로 연 상태(원본의 Markdig가 올라온 상태)는 §8.4의 1번에서 직접 확인한다 |
 | 도킹 패널 안의 WebView2에서 키 입력과 포커스가 정상인지 (2단계 채팅 입력창에 중요) | 미확인. 설정 창은 WebView2가 아니라 WinForms 창으로 만들어서 module-4에서도 확인할 기회가 없었다. 1단계의 패널에는 입력 요소가 없다. §8.3의 수동 확인 때 코드 블록의 "복사" 버튼을 Tab과 Enter로 눌러 보는 것으로 확인한다 |
-| 원본 `README.md`, `appveyor.yml`, `_config.yml`, `licenses/`(원본 의존 라이브러리 라이선스)의 정리 | module-5 |
-| 회사 PC의 Notepad++ 버전과 WebView2 런타임 설치 여부 | module-5 이전 |
+| ~~원본 `README.md`, `appveyor.yml`, `_config.yml`, `licenses/`(원본 의존 라이브러리 라이선스)의 정리~~ | 해결 (module-5): 원본의 빌드 설정을 지우고 README를 새로 썼다. `licenses/`는 지금 쓰는 라이브러리의 것으로 바꿨다 |
+| 회사 PC의 Notepad++ 버전과 WebView2 런타임 설치 여부 | 미확인. 회사 PC에서 직접 확인해야 한다 |
+| §8.3, §8.4의 수동 확인 | 미실시. README의 "직접 눌러 봐야 하는 것"에 체크리스트로 옮겼다. `/pdca analyze` 전에 한다 |
 
 ---
 
@@ -901,3 +905,4 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 | 0.4 | 2026-12-10 | module-2 결과 반영: `viewer.rendered`·`viewer.imageFailed` 메시지 추가, 문서 이미지 주소 형식 확정, highlight.js 번들 구성, Markdig 로드 확인 | tawool83 |
 | 0.5 | 2026-12-10 | module-3 결과 반영: `viewer.render`의 `firstLine`을 `scroll`로 교체, `viewer.scrollTo`에 `lineCount` 추가, 스크롤 동기화 세부 규칙, CSS 파일 구성, smoke test 확인 범위 | tawool83 |
 | 0.6 | 2026-12-10 | module-4 결과 반영: `IWebPage` 추가, 내보내기 세부(스냅샷, CSS 구성, 내보낸 HTML의 CSP, 클립보드의 일반 텍스트), 메뉴 항목 숨기기 방식, CSS 파일 구성, smoke test 확인 범위 | tawool83 |
+| 0.7 | 2026-12-10 | module-5 결과 반영: 원본 폴더와 빌드 설정 삭제, 라이선스 폴더 구성, 설치 스크립트, 열린 항목 정리 | tawool83 |

@@ -1,108 +1,141 @@
-# MarkdownViewerPlusPlus [![Build status](https://ci.appveyor.com/api/projects/status/jkuuth039vioms74?svg=true)](https://ci.appveyor.com/project/nea/markdownviewerplusplus) [![GitHub license](https://img.shields.io/github/license/nea/MarkdownViewerPlusPlus.svg)](https://github.com/nea/MarkdownViewerPlusPlus/blob/master/LICENSE.md) [![GitHub (pre-)release](https://img.shields.io/badge/release-0.8.2-yellow.svg)](https://github.com/nea/MarkdownViewerPlusPlus/releases/tag/0.8.2) [![Donate](https://img.shields.io/badge/Donate-PayPal-green.svg)](https://www.paypal.me/insanitydesign)
-A Notepad++ Plugin to view a Markdown file rendered on-the-fly
+# AIMarkdownPlusPlus
 
-## Features
-* Dockable panel (toggle) with a rendered HTML of the currently selected file/tab
-* CommonMark compliant ([0.28][4])
-* Synchronized scrolling
-* Custom CSS integration
-* HTML and PDF Export
-* Notepad++ Unicode Plugin
+Notepad++ 안에서 Markdown을 미리 보고, 다음 단계에서 AI 채팅을 붙일 플러그인이다.
+[MarkdownViewer++](https://github.com/nea/MarkdownViewerPlusPlus)에서 출발해 렌더링을 WebView2로 다시 작성했다.
 
-## Latest Versions
-* 0.8.2
-  * Merged a lot of bugfixes and improvements, thanks to [monoblaine](https://github.com/monoblaine)
-  * Updated [Markdig][3] to v0.15.0, [PDFSharp][5] to v1.50.4845-RC2a and [HTMLRenderer][6] accordingly
-  * Added a shortcut to _Options_ and _About_ to MarkdownViewerPanel
-* 0.8.1
-  * Fixed a bug cutting off text after 10000 characters (#60)  
-  * Changed parsing of custom CSS to recognize _@import_ statements and have them lead (#35)
-* 0.8.0
-  * Changed CommonMark.net converter to [Markdig][3]
-  * Updated [PDFSharp][5] and [HTMLRenderer][6] accordingly
-  
-Download the latest [release here][9]. For a full version history go [here][10].
+현재는 1단계(뷰어)까지 구현되어 있다. AI 채팅은 탭 자리만 있고 "준비 중"이다.
 
-## Installation
-Download a [release version][9] and copy the included **MarkdownViewerPlusPlus.dll** to the *plugins* sub-folder at your Notepad++ installation directory. The plugin adds a small Markdown icon ![Markdown icon](https://raw.githubusercontent.com/nea/MarkdownViewerPlusPlus/master/MarkdownViewerPlusPlus/Resources/markdown-16x16-solid.png) to the toolbar to toggle the viewer as dockable panel.
+## 기능
 
-### Plugin Manager
-If you have the [Plugin Manager][13] installed you can search for MarkdownViewer++ and install it via that plugin.
+- 도킹 패널에 현재 문서를 실시간으로 렌더링한다. 편집 중에는 본문만 바뀌고 보던 위치가 유지된다.
+- 코드 블록: 언어 라벨, 하이라이팅(highlight.js), 클릭 한 번으로 원문 복사.
+- 에디터를 스크롤하면 미리보기가 같은 줄로 따라간다.
+- 문서 기준 상대경로 이미지(`./a.png`, `../img/b.png`)를 표시한다.
+- 라이트/다크 테마. Notepad++의 다크 모드를 따라갈 수 있다. 사용자 CSS를 넣을 수 있다.
+- HTML 파일, PDF 파일, 서식 있는 클립보드 복사로 내보낸다.
+- 확장자 필터로 미리보기할 파일을 고른다.
+- 실행 중에 외부 네트워크를 쓰지 않는다. 문서가 `https:` 이미지를 가리킬 때만 그 이미지를 요청한다.
+- 문서에 들어 있는 스크립트는 실행되지 않는다.
 
-### Compatibility
-This plugin requires at least
-* Notepad++ 32-bit/64-bit
-* Windows
-* .NET Framework 4.0 or above
+원본에 있던 인쇄와 Outlook 메일 보내기는 없다. 원본의 설정(INI)은 가져오지 않는다.
 
-It has been tested under the following conditions
-* Notepad++ 7.5.6 32-bit and 64-bit
-* Windows 10 Professional (64-bit)
+## 요구 사항
 
-## Usage
-To open the MarkdownViewer++ you can 
-* click the toolbar icon ![Markdown icon](https://raw.githubusercontent.com/nea/MarkdownViewerPlusPlus/master/MarkdownViewerPlusPlus/Resources/markdown-16x16-solid.png), 
-* use the shortcut _Ctrl+Shift+M_
-* or open it via the **Plugins** sub-menu
+| 항목 | 조건 |
+|------|------|
+| Notepad++ | x64. 8.5.7에서 확인했다. 다크 모드 따라가기는 8.4.1 이상 |
+| Windows | 10 또는 11 |
+| .NET Framework | 4.8 |
+| WebView2 런타임 | 필요. Windows 11과 최신 Windows 10에는 들어 있다. 없으면 패널에 내려받기 안내가 나온다 |
 
-To synchronize the scrolling between the Notepad++ editor view and the rendered markdown, you can enable the option via the **Plugins** sub-menu. The made selection will be stored and loaded in future sessions.
+원본 MarkdownViewer++와 함께 설치해도 된다. 이름, 메뉴, 설정 폴더가 모두 다르다.
 
-![MarkdownViewer++](https://raw.githubusercontent.com/nea/MarkdownViewerPlusPlus/master/MarkdownViewerPlusPlus/Resources/MarkdownViewerPlusPlus.png)
+## 빌드
 
-### Options
-The MarkdownViewer++ offers several options to customize your plugin experience. You can open the options dialog via the **Plugins** sub-menu.
+.NET SDK 9 이상만 있으면 된다. Visual Studio는 필요 없다.
 
-![MarkdownViewer++ Options](https://raw.githubusercontent.com/nea/MarkdownViewerPlusPlus/master/MarkdownViewerPlusPlus/Resources/MarkdownViewerPlusPlus-Options.png)
+```powershell
+dotnet build AIMarkdownPlusPlus.sln -c Release
+dotnet test AIMarkdownPlusPlus.sln -c Release --no-build
+```
 
-#### General
-On the **General** tab you can configure the file extensions the MarkdownViewer++ renderer should actually display. If the box is *empty* all files will be rendered. If you want to limit the rendering to certain file extensions list them in the textbox as comma-separated list without leading dot.
+빌드가 끝나면 `dist\AIMarkdownPlusPlus\`에 배포 폴더가 만들어진다.
+솔루션 파일 이름을 꼭 적는다. 폴더만 지정하면 빌드 대상을 찾지 못할 수 있다.
 
-For example, if you only want to render *txt*, *log* and *md* files just type in "txt,log,md".
+## 설치
 
-Please note that only file extensions are compared and no certain mime types or anything. If a text document is not named *XYZ.txt* it will not be rendered.
+Notepad++를 닫고 실행한다. `C:\Program Files` 아래에 설치하려면 관리자 PowerShell이 필요하다.
 
-#### HTML
-On the **HTML** tab you can fill in *Custom CSS*, which is used when rendering the MarkdownViewer++ preview as well as the exported HTML. Therefore, you are able to e.g. change bullet-point-list icons or sizes of headlines. The custom CSS textbox is limited to 32767 characters.
+```powershell
+.\scripts\install.ps1                               # C:\Program Files\Notepad++
+.\scripts\install.ps1 -NppDir D:\tools\npp          # 다른 위치나 포터블 버전
+.\scripts\install.ps1 -Uninstall                    # 제거 (설정과 로그는 남는다)
+```
 
-#### PDF
-On the **PDF** tab you can set the *orientation* and *page size* of the exported PDF. The content is provided by the [PDFSharp][5] enumerations.
+직접 하려면 `dist\AIMarkdownPlusPlus` 폴더를 통째로 Notepad++의 `plugins` 폴더에 복사한다.
 
-Additionally, the margins for *top*, *right*, *bottom* and *left* can be set for the exported PDF file.
+설치한 뒤 Notepad++의 **플러그인 > AIMarkdownPlusPlus > 미리보기 열기/닫기**로 연다.
+기본 단축키는 없다. 필요하면 Notepad++의 단축키 설정에서 지정한다.
 
-### Highlighting
-MarkdownViewer++ adds no markdown highlighting to Notepad++ itself. But you might find the [user-defined syntax highlighting by Edditoria][12] helpful.
+## 설정과 로그
 
-## License and Credits
-The MarkdownViewerPlusPlus is released under the MIT license.
+| 파일 | 위치 |
+|------|------|
+| 설정 | `%APPDATA%\Notepad++\plugins\config\AIMarkdownPlusPlus\settings.json` |
+| 로그 | 같은 폴더의 `plugin.log` (1MB를 넘으면 `plugin.log.1`로 한 번 넘긴다) |
+| WebView2 프로필 | 같은 폴더의 `WebView2\` |
 
-This Notepad++ plugin integrates the sources of multiple other libraries, because of issues with the library merging process. Credits and thanks to all the developers working on these great projects:
-* The plugin is based on the [Notepad++ PluginPack.net][2] by kbilsted provided under the Apache-2.0 license.
-* The renderer uses 
-  * [Markdig][3] by lunet-io provided under the BSD-2-Clause license
-  * [HTMLRenderer.WinForms][6] by ArthurHub provided under the BSD-3-Clause license
-* The PDF Exporter uses 
-  * [PDFSharp][5] by empira Software GmbH provided under the MIT license
-  * [HTMLRenderer.PdfSharp][6] by ArthurHub provided under the BSD-3-Clause license
-* The SVG renderer uses [SVG.NET][11] by vvvv provided under the Microsoft Public License
-* The menu icons are by [FontAwesome][7] provided under the SIL OFL 1.1 license
-* The Markdown icon is by [dcurtis][8] provided under the CC0-1.0 license
+포터블 Notepad++에서는 `<Notepad++ 폴더>\plugins\Config\AIMarkdownPlusPlus\`다.
+설정은 메뉴의 **설정...** 에서 바꾼다. 개발자 도구(`DevToolsEnabled`)만 `settings.json`을 직접 고쳐서 켠다.
 
-## Disclaimer
-This source and the whole package comes without warranty. It may or may not harm your computer or cell phone. Please use with care. Any damage cannot be related back to the author. The source has been tested on a virtual environment and scanned for viruses and has passed all tests.
+## 확인
 
-## Personal Note
-*I don't know if this is very useful for a lot of people but I wanted something in private to quickly write and see some formatted Markdown documents. As I was not able to find something similar very quickly I created this project. I hope this proves useful to you... with all its Bugs and Issues ;) If you like it you can give me a shout at [INsanityDesign][1] or let me know via this repository.*
+### 자동
 
-  [1]: http://www.insanitydesign.com/
-  [2]: https://github.com/kbilsted/NotepadPlusPlusPluginPack.Net
-  [3]: https://github.com/lunet-io/markdig
-  [4]: http://spec.commonmark.org/0.28/
-  [5]: http://www.pdfsharp.net/
-  [6]: https://htmlrenderer.codeplex.com/
-  [7]: http://fontawesome.io/
-  [8]: https://github.com/dcurtis/markdown-mark
-  [9]: https://github.com/nea/MarkdownViewerPlusPlus/releases
-  [10]: https://github.com/nea/MarkdownViewerPlusPlus/wiki/Version-History
-  [11]: https://github.com/vvvv/SVG
-  [12]: https://github.com/Edditoria/markdown-plus-plus
-  [13]: https://bruderste.in/npp/pm/
+```powershell
+.\scripts\smoke-test.ps1 -NppDir <포터블 Notepad++ 폴더>
+```
+
+포터블 Notepad++에 플러그인을 넣고 실행해서 다음을 확인한 뒤 스스로 닫는다:
+플러그인 로드, 패널 안의 WebView2, 렌더링과 하이라이팅, 문서 이미지, 스크롤 동기화,
+HTML과 PDF 내보내기, "채팅 열기" 메뉴 항목 숨기기. 설치된 Notepad++는 건드리지 않는다
+(`doLocalConf.xml`이 없는 폴더는 거부한다).
+
+### 직접 눌러 봐야 하는 것
+
+자동으로 확인할 수 없는 항목이다. `tests\samples\`의 문서를 쓴다.
+
+**패널**
+
+- [ ] md 파일에서 타이핑하면 깜빡임 없이 본문만 바뀌고 보던 위치가 유지된다
+- [ ] 다른 문서 탭으로 바꾸면 그 문서가 렌더링된다
+- [ ] 패널을 X로 닫으면 메뉴의 체크가 풀린다
+- [ ] 코드 블록에 마우스를 올리고 "복사"를 누르면 "복사됨"이 뜨고, 붙여넣으면 원문과 같다 (`code.md`)
+- [ ] "복사" 버튼을 Tab으로 찾아가 Enter로 누를 수 있다 (패널 안의 키 입력과 포커스)
+- [ ] 링크를 누르면 기본 브라우저에서 열리고 패널은 그대로다 (`basic.md`)
+- [ ] `unsafe.md`를 열어도 경고창이 뜨지 않는다
+- [ ] 줄 바꿈(word wrap)을 켜거나 줄을 접은 상태에서도 스크롤이 맞는다
+
+**메뉴와 설정**
+
+- [ ] 스크롤 동기화를 끄면 에디터를 스크롤해도 미리보기가 움직이지 않는다
+- [ ] HTML로 내보내기, PDF로 내보내기: 저장 위치를 묻고, 기본 이름이 문서 이름이다
+- [ ] HTML로 클립보드에 복사한 뒤 Word나 메일에 붙이면 서식이 따라온다
+- [ ] 설정 창의 배치가 어긋나지 않고, 확인을 누르면 바로 반영된다 (테마, 사용자 CSS, 확장자 필터)
+- [ ] AI 기능 사용을 켜면 탭 바와 "채팅 열기" 메뉴가 나타나고, 끄면 사라진다
+- [ ] Notepad++의 다크 모드를 바꾸면 미리보기 테마가 따라 바뀐다 (테마가 "Notepad++ 따라가기"일 때)
+
+**환경**
+
+- [ ] 원본 MarkdownViewer++와 함께 설치하고 두 패널을 모두 연다
+- [ ] `C:\Program Files\Notepad++`에 설치해 일반 사용자로 실행한다 (권한 오류가 없어야 한다)
+- [ ] 네트워크를 끊고 실행한다
+- [ ] 1MB가 넘는 md 파일에서 타이핑이 끊기지 않는다 (`basic.md`를 이어 붙여 만든다)
+- [ ] 패널을 연 채 Notepad++를 닫았다가 다시 켠다
+
+## 구조
+
+```
+src/AIMarkdownPlusPlus.NppPlugin/   플러그인 (.NET Framework 4.8, x64)
+  PluginEntry.cs, PluginRoot.cs     Notepad++ 진입점과 조립 지점
+  Infrastructure/                   Notepad++ 연동, WebView2 호스트, 메시지 라우터, 설정
+  Viewer/                           렌더링, 스크롤 동기화, 내보내기
+  Chat/                             2단계에서 채울 자리
+  assets/                           패널에 뜨는 웹 페이지 (HTML, CSS, JS, highlight.js)
+src/AIMarkdownPlusPlus.Core/        2단계의 AI 공급자가 들어갈 라이브러리
+tests/                              단위 테스트와 샘플 문서
+build/                              배포 폴더 구성, 네이티브 export 처리
+scripts/                            install.ps1, smoke-test.ps1
+docs/                               계획과 설계 문서
+```
+
+`Viewer`와 `Chat`은 서로를 참조하지 않고 Notepad++ 연동 코드도 직접 쓰지 않는다.
+이 규칙은 테스트(`ArchitectureTests`)가 검사한다. 자세한 내용은
+[설계 문서](docs/02-design/features/ai-markdown-plusplus.design.md)에 있다.
+
+## 라이선스
+
+MIT. [LICENSE](LICENSE) 참고.
+
+MarkdownViewer++(Savas Ziplies, MIT)에서 출발했다. 함께 배포하는 라이브러리의 라이선스는
+[licenses/](licenses/README.md)에 있다.
