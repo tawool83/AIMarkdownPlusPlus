@@ -4,7 +4,7 @@ using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 namespace AIMarkdownPlusPlus.Infrastructure.Modules
 {
     /// <summary>
-    /// 모듈이 쓸 수 있는 호스트 기능의 묶음. Design Ref: §5.3
+    /// 모듈이 쓸 수 있는 호스트 기능의 묶음. 모듈마다 하나씩 만든다. Design Ref: §5.3, workspace-chat §5.3
     /// 모듈은 여기 있는 인터페이스에만 의존하므로 Notepad++ 없이 테스트할 수 있다.
     /// </summary>
     public sealed class ModuleContext
@@ -17,7 +17,9 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
             ISettingsStore settings,
             IClipboardService clipboard,
             IDialogService dialogs,
-            IUiDispatcher ui)
+            IUiDispatcher ui,
+            IPanel panel = null,
+            IModuleMenu menu = null)
         {
             Host = host ?? throw new ArgumentNullException(nameof(host));
             Editor = editor ?? throw new ArgumentNullException(nameof(editor));
@@ -27,6 +29,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
             Clipboard = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
             Dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
             Ui = ui ?? throw new ArgumentNullException(nameof(ui));
+            Panel = panel ?? NullPanel.Instance;
+            Menu = menu ?? NullModuleMenu.Instance;
         }
 
         public INppHost Host { get; }
@@ -45,5 +49,11 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
         public IDialogService Dialogs { get; }
 
         public IUiDispatcher Ui { get; }
+
+        /// <summary>이 모듈의 도킹 패널. Web과 Page도 이 패널의 것이다.</summary>
+        public IPanel Panel { get; }
+
+        /// <summary>이 모듈의 메뉴 명령.</summary>
+        public IModuleMenu Menu { get; }
     }
 }

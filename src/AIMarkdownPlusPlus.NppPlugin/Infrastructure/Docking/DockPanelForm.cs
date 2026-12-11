@@ -9,21 +9,25 @@ namespace AIMarkdownPlusPlus.Infrastructure.Docking
 {
     /// <summary>
     /// Notepad++의 도킹 패널로 등록되는 폼. WebView2 컨트롤 하나를 담는다.
-    /// Design Ref: §2.1 — 도킹 패널과 WebView2 인스턴스는 플러그인 전체에서 하나다.
+    /// Design Ref: workspace-chat §2.1 — 패널을 가진 모듈마다 하나씩 만든다.
     /// </summary>
     internal sealed class DockPanelForm : Form
     {
         private readonly int _commandIndex;
+        private readonly string _title;
         private bool _registered;
         private IntPtr _registrationData = IntPtr.Zero;
 
         /// <summary>사용자가 패널의 닫기(X)를 눌렀다.</summary>
         public event Action ClosedByUser;
 
-        public DockPanelForm(int commandIndex)
+        /// <param name="commandIndex">이 패널을 여닫는 메뉴 명령의 순번. Notepad++가 패널을 복원할 때 이 명령을 부른다.</param>
+        /// <param name="title">패널의 제목. Notepad++가 저장해 둔 배치를 찾는 데도 쓰이므로 바꾸지 않는다.</param>
+        public DockPanelForm(int commandIndex, string title)
         {
             _commandIndex = commandIndex;
-            Text = PluginInfo.Name;
+            _title = title;
+            Text = title;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
         }
@@ -51,7 +55,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Docking
             var data = new NppTbData
             {
                 hClient = Handle,
-                pszName = PluginInfo.Name,
+                pszName = _title,
                 dlgID = _commandIndex,
                 uMask = NppTbMsg.DWS_DF_CONT_RIGHT,
                 pszModuleName = PluginInfo.ModuleFileName,

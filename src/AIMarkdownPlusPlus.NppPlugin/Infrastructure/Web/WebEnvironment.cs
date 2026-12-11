@@ -1,0 +1,49 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using AIMarkdownPlusPlus.Infrastructure.Hosting;
+using Microsoft.Web.WebView2.Core;
+
+namespace AIMarkdownPlusPlus.Infrastructure.Web
+{
+    /// <summary>
+    /// 모든 패널의 WebView2가 함께 쓰는 환경. Design Ref: workspace-chat §4.5 공유 환경
+    /// 환경이 같으면 브라우저 프로세스와 프로필 폴더가 하나다.
+    ///
+    /// UI 스레드에서만 쓴다.
+    /// </summary>
+    internal sealed class WebEnvironment
+    {
+        private readonly string _userDataFolder;
+        private Task<CoreWebView2Environment> _task;
+
+        public WebEnvironment(string userDataFolder)
+        {
+            _userDataFolder = userDataFolder;
+        }
+
+        /// <summary>환경을 돌려준다. 처음 부를 때 만들고, 만들기에 실패했으면 다음에 다시 시도한다.</summary>
+        public Task<CoreWebView2Environment> GetAsync()
+        {
+            if (_task == null || _task.IsFaulted || _task.IsCanceled)
+            {
+                Directory.CreateDirectory(_userDataFolder);
+                _task = CoreWebView2Environment.CreateAsync(null, _userDataFolder, null);
+                Logger.Info("WebView2 environment created");
+            }
+            return _task;
+        }
+
+        /// <summary>
+        /// 이 환경의 브라우저 프로세스가 죽었다. 다음 GetAsync가 새 환경을 만든다.
+        /// 다른 패널이 이미 새 환경을 만들었으면 그대로 둔다.
+        /// </summary>
+        public void Invalidate(CoreWebView2Environment failed)
+        {
+            if (_task == null) return;
+            if (_task.Status == TaskStatus.RanToCompletion && !ReferenceEquals(_task.Result, failed)) return;
+
+            _task = null;
+        }
+    }
+}

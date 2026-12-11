@@ -65,6 +65,41 @@ namespace AIMarkdownPlusPlus.Viewer
             context.Web.On("viewer.openLink", OnOpenLink);
             context.Web.On("viewer.rendered", OnRendered);
             context.Web.On("viewer.imageFailed", OnImageFailed);
+
+            context.Menu.SetChecked(ViewerManifest.SyncScroll, context.Settings.Current.SyncScroll);
+        }
+
+        public void Execute(string commandKey)
+        {
+            switch (commandKey)
+            {
+                case ViewerManifest.SyncScroll:
+                    _context.Settings.Update(settings => settings.SyncScroll = !settings.SyncScroll);
+                    break;
+                case ViewerManifest.ExportHtml:
+                    RunExport(commandKey, ExportHtmlAsync());
+                    break;
+                case ViewerManifest.ExportPdf:
+                    RunExport(commandKey, ExportPdfAsync());
+                    break;
+                case ViewerManifest.CopyHtml:
+                    RunExport(commandKey, CopyHtmlAsync());
+                    break;
+                default:
+                    Logger.Warn("Viewer: unknown command " + commandKey);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// 내보내기는 비동기로 돈다. 결과와 실패는 ViewerExports가 사용자에게 알리므로 여기서는
+        /// 놓친 예외만 로그에 남긴다.
+        /// </summary>
+        private static void RunExport(string name, Task task)
+        {
+            task.ContinueWith(
+                finished => Logger.Error("Export task failed: " + name, finished.Exception),
+                TaskContinuationOptions.OnlyOnFaulted);
         }
 
         public void OnNotification(NppNotification notification)
@@ -125,6 +160,7 @@ namespace AIMarkdownPlusPlus.Viewer
         {
             // 확장자 필터가 바뀌었을 수 있다. 본문은 같은 문서면 보던 위치를 지키므로,
             // 스크롤 동기화가 방금 켜진 경우를 위해 현재 위치를 따로 보낸다.
+            _context.Menu.SetChecked(ViewerManifest.SyncScroll, settings.SyncScroll);
             if (!_panelVisible) return;
 
             RenderNow(true);

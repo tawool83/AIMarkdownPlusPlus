@@ -12,8 +12,24 @@ namespace AIMarkdownPlusPlus.Chat
     {
         public string Name => "chat";
 
+        private ModuleContext _context;
+
         public void Initialize(ModuleContext context)
         {
+            _context = context;
+        }
+
+        public void Execute(string commandKey)
+        {
+            if (commandKey != ChatManifest.Toggle) return;
+
+            // module-1: 채팅 패널이 아직 없다. 미리보기 패널을 열고 채팅 탭으로 간다 (1단계 동작).
+            // module-2에서 이 명령은 호스트가 처리하는 패널 여닫기가 되어 여기로 오지 않는다.
+            _context.Panel.Show();
+            if (_context.Settings.Current.ActiveTab != PluginSettings.ChatTab)
+            {
+                _context.Settings.Update(settings => settings.ActiveTab = PluginSettings.ChatTab);
+            }
         }
 
         public void OnNotification(NppNotification notification)

@@ -20,8 +20,27 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
         Failed,
     }
 
+    /// <summary>패널마다 다른 WebView2 호스트의 설정. Design Ref: workspace-chat §4.5 공유 환경</summary>
+    internal sealed class WebViewHostOptions
+    {
+        /// <summary>assets 폴더 안의 페이지. "index.html".</summary>
+        public string Page { get; set; } = "index.html";
+
+        /// <summary>DevTools를 허용할지. 페이지를 띄울 때마다 다시 묻는다.</summary>
+        public Func<bool> DevToolsEnabled { get; set; }
+
+        /// <summary>현재 문서의 폴더. 저장 전 문서는 null. 문서 이미지 요청마다 다시 묻는다.</summary>
+        public Func<string> DocumentDirectory { get; set; }
+
+        /// <summary>http(s) 이미지를 요청해도 되는지. 이미지 요청마다 다시 묻는다.</summary>
+        public Func<bool> RemoteImagesAllowed { get; set; }
+
+        /// <summary>false면 문서 이미지(doc 호스트) 요청을 모두 404로 끝낸다.</summary>
+        public bool ServesDocumentImages { get; set; } = true;
+    }
+
     /// <summary>
-    /// 도킹 패널 안의 WebView2를 만들고 번들 자산(assets/index.html)을 띄운다.
+    /// 도킹 패널 안의 WebView2를 만들고 번들 자산(assets의 페이지 하나)을 띄운다.
     ///
     /// Design Ref: §1.3 — WebView2 런타임이 없어도 Notepad++는 죽지 않고 안내문만 보여준다.
     /// Design Ref: §4.3 — 자산은 가상 호스트에 폴더를 매핑해 제공한다. 외부 네트워크를 쓰지 않는다.
@@ -36,7 +55,9 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
         private const int MaxConsecutiveFailures = 3;
 
         private readonly Control _parent;
-        private readonly string _userDataFolder;
+        private readonly WebEnvironment _shared;
+        private readonly string _pageUrl;
+        private readonly bool _servesDocumentImages;
         private readonly Func<bool> _devToolsEnabled;
         private readonly Func<string> _documentDirectory;
         private readonly Func<bool> _remoteImagesAllowed;
@@ -45,25 +66,21 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
         private int _consecutiveFailures;
         private bool _disposed;
 
-        /// <param name="devToolsEnabled">DevTools를 허용할지. 페이지를 띄울 때마다 다시 묻는다.</param>
-        /// <param name="documentDirectory">현재 문서의 폴더. 저장 전 문서는 null. 문서 이미지 요청마다 다시 묻는다.</param>
-        /// <param name="remoteImagesAllowed">http(s) 이미지를 요청해도 되는지. 이미지 요청마다 다시 묻는다.</param>
-        public WebViewHost(
-            Control parent, string userDataFolder, Func<bool> devToolsEnabled, Func<string> documentDirectory,
-            Func<bool> remoteImagesAllowed)
+        /// <param name="environment">모든 패널이 함께 쓰는 환경.</param>
+        public WebViewHost(Control parent, WebEnvironment environment, WebViewHostOptions options)
         {
-            _remoteImagesAllowed = remoteImagesAllowed ?? (() => false);
             _parent = parent;
-            _userDataFolder = userDataFolder;
-            _devToolsEnabled = devToolsEnabled ?? (() => false);
-            _documentDirectory = documentDirectory ?? (() => null);
+            _shared = environment ?? throw new ArgumentNullException(nameof(environment));
+            _pageUrl = AppOrigin + "/" + options.Page;
+            _servesDocumentImages = options.ServesDocumentImages;
+            _devToolsEnabled = options.DevToolsEnabled ?? (() => false);
+            _documentDirectory = options.DocumentDirectory ?? (() => null);
+            _remoteImagesAllowed = options.RemoteImagesAllowed ?? (() => false);
         }
 
         public WebViewState State { get; private set; } = WebViewState.NotStarted;
 
         public static string AppOrigin => "https://" + PluginInfo.AppHost;
-
-        public static string IndexUrl => AppOrigin + "/index.html";
 
         public static string DocOrigin => "https://" + PluginInfo.DocHost;
 
@@ -111,9 +128,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                     return;
                 }
 
-                Directory.CreateDirectory(_userDataFolder);
-                CoreWebView2Environment environment =
-                    await CoreWebView2Environment.CreateAsync(null, _userDataFolder, null);
+                CoreWebView2Environment environment = await _shared.GetAsync();
                 if (_disposed) return;
 
                 _environment = environment;
@@ -147,7 +162,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                 core.WebResourceRequested += OnWebResourceRequested;
 
                 State = WebViewState.Ready;
-                core.Navigate(IndexUrl);
+                core.Navigate(_pageUrl);
 
                 Logger.Info("WebView2 ready, runtime " + runtimeVersion +
                             ", thread " + Thread.CurrentThread.ManagedThreadId);
@@ -221,7 +236,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
             SafeCall.Run("WebViewHost.OnNavigationStarting", () =>
             {
                 // 번들 페이지 하나만 허용한다. 문서 안의 링크는 뷰어 모듈이 기본 브라우저로 연다.
-                if (!string.Equals(e.Uri, IndexUrl, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(e.Uri, _pageUrl, StringComparison.OrdinalIgnoreCase))
                 {
                     e.Cancel = true;
                     Logger.Warn("Blocked navigation to " + e.Uri);
@@ -258,6 +273,12 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                 string uri = e.Request.Uri;
                 if (uri.StartsWith(DocOrigin + "/", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (!_servesDocumentImages)
+                    {
+                        e.Response = environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+                        return;
+                    }
+
                     // 파일 확인과 읽기는 느릴 수 있으므로(네트워크 드라이브) UI 스레드 밖에서 한다.
                     string directory = _documentDirectory();
                     CoreWebView2Deferral deferral = e.GetDeferral();
@@ -374,7 +395,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
 
                 if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
                 {
-                    // 브라우저 프로세스가 죽으면 컨트롤을 다시 만들어야 한다.
+                    // 브라우저 프로세스가 죽으면 컨트롤을 다시 만들어야 한다. 환경도 새로 받는다.
+                    _shared.Invalidate(_environment);
                     DisposeControl();
                     State = WebViewState.NotStarted;
                     var ignored = InitializeAsync();

@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using AIMarkdownPlusPlus.Chat;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
@@ -22,31 +22,85 @@ namespace AIMarkdownPlusPlus
     /// 플러그인의 조립 지점.
     /// Design Ref: §2.3 — Infrastructure, Viewer, Chat을 모두 참조할 수 있는 유일한 곳이다.
     /// Design Ref: §9.2 — 객체를 직접 만들어 생성자로 넘긴다. DI 컨테이너는 쓰지 않는다.
+    /// Design Ref: workspace-chat §2.1 — 모듈의 선언(ModuleManifest)을 돌며 메뉴와 패널을 만든다.
+    /// 어떤 패널과 명령이 있는지는 모듈이 정하고, 여기서는 모듈 이름으로 분기하지 않는다.
     ///
-    /// 하는 일: 객체 생성, 메뉴 등록과 메뉴 명령 처리, Notepad++ 알림을 정규화해 모듈로 분배,
-    /// app.* 메시지(초기 상태, 탭, 테마) 처리.
+    /// 하는 일: 객체 생성, 메뉴 등록과 명령 분배, 패널 여닫기, Notepad++ 알림을 정규화해 모듈로 분배,
+    /// 테마와 설정 변경 전달.
     /// </summary>
     internal sealed class PluginRoot
     {
         /// <summary>이 환경 변수가 1이면 시작 직후 패널을 열고 SmokeProbe의 확인을 마친 뒤 Notepad++를 닫는다. scripts/smoke-test.ps1이 쓴다.</summary>
         private const string SmokeTestVariable = "AIMDPP_SMOKE";
 
+        private const string SettingsCommand = "settings";
+        private const string AboutCommand = "about";
+
         public static readonly PluginRoot Instance = new PluginRoot();
 
-        private readonly List<IFeatureModule> _modules = new List<IFeatureModule>();
+        /// <summary>모듈 하나의 자리: 선언, 모듈, 패널, 메뉴 명령의 순번.</summary>
+        private sealed class ModuleSlot
+        {
+            public ModuleSlot(ModuleManifest manifest)
+            {
+                Manifest = manifest;
+            }
 
-        private int _togglePanelCommand;
-        private int _openChatCommand;
-        private int _syncScrollCommand;
+            public ModuleManifest Manifest { get; }
+
+            /// <summary>시작에 실패했으면 null.</summary>
+            public IFeatureModule Module { get; set; }
+
+            /// <summary>패널이 없는 모듈이거나 시작에 실패했으면 null.</summary>
+            public PanelHost Panel { get; set; }
+
+            /// <summary>패널의 폼. 처음 열 때 만든다.</summary>
+            public DockPanelForm Form { get; set; }
+
+            public Dictionary<string, int> Commands { get; } = new Dictionary<string, int>(StringComparer.Ordinal);
+
+            /// <summary>모듈이 정한 체크 표시. 메뉴가 만들어지기 전에 정한 것도 여기 남는다.</summary>
+            public Dictionary<string, bool> Checked { get; } = new Dictionary<string, bool>(StringComparer.Ordinal);
+
+            public int ToggleCommand =>
+                Manifest.Panel != null ? Commands[Manifest.Panel.ToggleCommandKey] : -1;
+        }
+
+        /// <summary>모듈에 넘기는 IModuleMenu.</summary>
+        private sealed class SlotMenu : IModuleMenu
+        {
+            private readonly PluginRoot _root;
+            private readonly ModuleSlot _slot;
+
+            public SlotMenu(PluginRoot root, ModuleSlot slot)
+            {
+                _root = root;
+                _slot = slot;
+            }
+
+            public void SetChecked(string commandKey, bool isChecked)
+            {
+                _slot.Checked[commandKey] = isChecked;
+                int index;
+                if (_root._menuReady && _slot.Commands.TryGetValue(commandKey, out index))
+                {
+                    NppSession.SetCommandChecked(index, isChecked);
+                }
+            }
+        }
+
+        // 선언은 의존 DLL 없이 읽힌다. 순서는 모듈에 알림을 보내는 순서이기도 하다.
+        private readonly List<ModuleSlot> _slots = new List<ModuleSlot>
+        {
+            new ModuleSlot(ViewerManifest.Value),
+            new ModuleSlot(ChatManifest.Value),
+        };
+
         private bool _menuReady;
         private string _configDirectory;
         private JsonSettingsStore _settings;
         private NppHost _host;
         private UiDispatcher _ui;
-        private MessageRouter _router;
-        private DockPanelForm _panel;
-        private WebViewHost _webHost;
-        private ViewerModule _viewer;
         private SmokeProbe _smokeProbe;
         private string _lastTheme;
         private Exception _startupError;
@@ -68,74 +122,117 @@ namespace AIMarkdownPlusPlus
             // Design Ref: §6.1 — 의존 DLL(Markdig, Newtonsoft.Json 등)이 빠져 있어도 메뉴는 등록하고,
             // 패널을 열면 안내문을 보여준다. 그래서 의존 타입을 쓰는 코드는 CreateServices에 모아 따로 감싼다.
             // (빠진 DLL의 타입을 쓰는 메서드는 호출되는 순간 예외가 난다.)
-            bool syncScroll = true;
             try
             {
-                syncScroll = CreateServices();
+                CreateServices();
             }
             catch (Exception ex)
             {
                 MarkStartupFailed(ex);
             }
 
-            RegisterMenu(syncScroll);
+            RegisterMenu();
         }
 
-        /// <returns>메뉴의 "스크롤 동기화"에 처음 표시할 체크 상태.</returns>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private bool CreateServices()
+        private void CreateServices()
         {
             _settings = new JsonSettingsStore(_configDirectory);
             _host = new NppHost(_configDirectory);
             _ui = new UiDispatcher();
-            _router = new MessageRouter(json =>
-            {
-                if (_webHost != null) _webHost.PostJson(json);
-            });
 
-            _router.On(MessageRouter.ReadyType, OnWebReady);
-            _router.On("app.initialized", OnWebInitialized);
-            _router.On("app.tabChanged", OnTabChanged);
-            _router.On("app.error", OnWebError);
-
+            var environment = new WebEnvironment(Path.Combine(_configDirectory, "WebView2"));
             var editor = new EditorGateway();
-            var context = new ModuleContext(
-                _host, editor, _router, new WebPageProxy(() => _webHost), _settings,
-                new ClipboardService(), new DialogService(), _ui);
+            var clipboard = new ClipboardService();
+            var dialogs = new DialogService();
 
-            _viewer = new ViewerModule();
+            foreach (ModuleSlot slot in _slots)
+            {
+                if (slot.Manifest.Panel != null) slot.Panel = CreatePanelHost(slot, environment);
+            }
+
+            var viewer = new ViewerModule();
+            _slots[0].Module = viewer;
+            _slots[1].Module = new ChatModule();
+
+            foreach (ModuleSlot slot in _slots)
+            {
+                // module-2에서 제거: 채팅 모듈이 자기 패널을 갖기 전까지는 미리보기 패널을 함께 쓴다.
+                PanelHost panel = slot.Panel ?? _slots[0].Panel;
+
+                var context = new ModuleContext(
+                    _host, editor, panel.Router, panel.Page, _settings, clipboard, dialogs, _ui,
+                    panel, new SlotMenu(this, slot));
+
+                IFeatureModule module = slot.Module;
+                SafeCall.Run(module.Name + ".Initialize", () => module.Initialize(context));
+            }
+
             if (IsSmokeTest)
             {
-                _smokeProbe = new SmokeProbe(_ui, editor, context.Page, _viewer, _settings, _configDirectory);
-                _viewer.Rendered += _smokeProbe.OnViewerRendered;
-            }
-            _modules.Add(_viewer);
-            _modules.Add(new ChatModule());
-            foreach (IFeatureModule module in _modules)
-            {
-                IFeatureModule current = module;
-                SafeCall.Run(current.Name + ".Initialize", () => current.Initialize(context));
+                _smokeProbe = new SmokeProbe(_ui, editor, _slots[0].Panel.Page, viewer, _settings, _configDirectory);
+                viewer.Rendered += _smokeProbe.OnViewerRendered;
             }
 
             _settings.Changed += OnSettingsChanged;
-            return _settings.Current.SyncScroll;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void RegisterMenu(bool syncScroll)
+        private PanelHost CreatePanelHost(ModuleSlot slot, WebEnvironment environment)
         {
-            // Design Ref: §5.1 플러그인 메뉴. 기본 단축키는 지정하지 않는다 (원본의 Ctrl+Shift+M과 겹치지 않게).
-            _togglePanelCommand = NppSession.AddCommand("미리보기 열기/닫기", TogglePanel);
-            _openChatCommand = NppSession.AddCommand("채팅 열기", OpenChat);
-            NppSession.AddSeparator();
-            _syncScrollCommand = NppSession.AddCommand("스크롤 동기화", ToggleSyncScroll, syncScroll);
-            NppSession.AddSeparator();
-            NppSession.AddCommand("HTML로 내보내기...", () => RunExport("ExportHtml", () => _viewer.ExportHtmlAsync()));
-            NppSession.AddCommand("PDF로 내보내기...", () => RunExport("ExportPdf", () => _viewer.ExportPdfAsync()));
-            NppSession.AddCommand("HTML로 클립보드에 복사", () => RunExport("CopyHtml", () => _viewer.CopyHtmlAsync()));
-            NppSession.AddSeparator();
-            NppSession.AddCommand("설정...", ShowSettings);
-            NppSession.AddCommand("정보", ShowAbout);
+            PanelSpec spec = slot.Manifest.Panel;
+            var options = new WebViewHostOptions
+            {
+                Page = spec.Page,
+                ServesDocumentImages = spec.ServesDocumentImages,
+                DevToolsEnabled = () => _settings.Current.DevToolsEnabled,
+                DocumentDirectory = () => _host.GetCurrentDocument().Directory,
+                RemoteImagesAllowed = () => _settings.Current.AllowRemoteImages,
+            };
+
+            var panel = new PanelHost(slot.Manifest.Name, () => FormOf(slot), environment, options, InitPayload);
+            panel.VisibilityChanged += visible => OnPanelVisibilityChanged(slot, visible);
+            panel.WebReady += () =>
+            {
+                IFeatureModule module = slot.Module;
+                if (module != null) SafeCall.Run(module.Name + ".OnWebReady", module.OnWebReady);
+            };
+            // module-2에서 제거: 탭이 없어지면 이 메시지도 없어진다.
+            panel.Router.On("app.tabChanged", OnTabChanged);
+            return panel;
+        }
+
+        private void RegisterMenu()
+        {
+            // Design Ref: workspace-chat §3.2 — 명령은 한 번에 모두 등록한다. 숨기는 것은 NPPN_READY 뒤에 한다.
+            IReadOnlyList<MenuEntry> entries = MenuBuilder.Build(
+                _slots.Select(slot => slot.Manifest),
+                new[]
+                {
+                    new MenuCommandSpec(SettingsCommand, "설정...", 900),
+                    new MenuCommandSpec(AboutCommand, "정보", 910),
+                });
+
+            foreach (MenuEntry entry in entries)
+            {
+                if (entry.IsSeparator)
+                {
+                    NppSession.AddSeparator();
+                    continue;
+                }
+
+                string key = entry.Command.Key;
+                if (entry.Module == null)
+                {
+                    NppSession.AddCommand(entry.Command.Text, () => RunRootCommand(key));
+                    continue;
+                }
+
+                ModuleSlot slot = _slots.First(candidate => candidate.Manifest == entry.Module);
+                bool isChecked;
+                slot.Checked.TryGetValue(key, out isChecked);
+                slot.Commands[key] = NppSession.AddCommand(entry.Command.Text, () => RunModuleCommand(slot, key), isChecked);
+            }
             Logger.Info("Menu registered" + (_startupError != null ? " (startup failed)" : ""));
         }
 
@@ -144,7 +241,7 @@ namespace AIMarkdownPlusPlus
         private void MarkStartupFailed(Exception error)
         {
             _startupError = error;
-            _modules.Clear();
+            foreach (ModuleSlot slot in _slots) slot.Module = null;
             Logger.Error("Startup failed. A dependency DLL may be missing from " + PluginInfo.PluginDirectory, error);
         }
 
@@ -163,68 +260,71 @@ namespace AIMarkdownPlusPlus
         }
 
         /// <summary>
-        /// WebView2 호스트를 정리한다. WebView2 DLL이 빠져 있으면 호스트의 타입을 쓰는 것만으로 예외가 나므로
+        /// 패널의 WebView2를 정리한다. 의존 DLL이 빠져 있으면 PanelHost를 쓰는 것만으로 예외가 날 수 있으므로
         /// 그 코드를 따로 떼어 감싼다.
         /// </summary>
-        private void DisposeWebHost()
+        private void DisposePanelWeb(ModuleSlot slot)
         {
             try
             {
-                DisposeWebHostCore();
+                DisposePanelWebCore(slot);
             }
             catch (Exception ex) when (IsMissingDependency(ex))
             {
                 // 호스트가 WebView2 컨트롤을 만든 적이 없으므로 정리할 것도 없다.
                 // 원인은 MarkStartupFailed가 이미 로그에 남겼다.
-                _webHost = null;
+                slot.Panel = null;
             }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void DisposeWebHostCore()
+        private static void DisposePanelWebCore(ModuleSlot slot)
         {
-            if (_webHost == null) return;
+            if (slot.Panel == null) return;
 
-            _webHost.Dispose();
-            _webHost = null;
+            slot.Panel.DisposeWeb();
         }
 
-        /// <summary>시작에 실패했으면 알리고 true를 돌려준다. 메뉴 명령의 첫 줄에서 부른다.</summary>
-        private bool StartupFailed()
+        /// <summary>시작에 실패했음을 알린다.</summary>
+        private void ShowStartupError()
         {
-            if (_startupError == null) return false;
-
             MessageBox.Show(new NppWindow(), StartupErrorText(), PluginInfo.Name,
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return true;
         }
 
-        /// <summary>미리보기 대신 안내문만 있는 패널을 열거나 닫는다.</summary>
-        private void ToggleStartupErrorPanel()
+        /// <summary>패널의 폼. 처음 부를 때 만든다. WinForms만 쓰므로 시작에 실패한 상태에서도 쓸 수 있다.</summary>
+        private DockPanelForm FormOf(ModuleSlot slot)
         {
-            DisposeWebHost();
-            if (_panel == null)
+            if (slot.Form == null)
             {
-                _panel = new DockPanelForm(_togglePanelCommand);
-                _panel.ClosedByUser += () => NppSession.SetCommandChecked(_togglePanelCommand, false);
+                slot.Form = new DockPanelForm(slot.ToggleCommand, slot.Manifest.Panel.Title);
+                slot.Form.ClosedByUser += () => OnPanelVisibilityChanged(slot, false);
             }
+            return slot.Form;
+        }
 
-            if (_panel.IsShown)
+        /// <summary>패널의 내용 대신 안내문만 있는 패널을 열거나 닫는다.</summary>
+        private void ToggleStartupErrorPanel(ModuleSlot slot)
+        {
+            DisposePanelWeb(slot);
+            DockPanelForm form = FormOf(slot);
+
+            if (form.IsShown)
             {
-                _panel.HidePanel();
-                NppSession.SetCommandChecked(_togglePanelCommand, false);
+                form.HidePanel();
+                NppSession.SetCommandChecked(slot.ToggleCommand, false);
                 return;
             }
 
-            _panel.Controls.Clear();
-            _panel.Controls.Add(new Label
+            form.Controls.Clear();
+            form.Controls.Add(new Label
             {
                 Dock = DockStyle.Fill,
                 Padding = new Padding(16),
                 Text = StartupErrorText(),
             });
-            _panel.ShowPanel();
-            NppSession.SetCommandChecked(_togglePanelCommand, true);
+            form.ShowPanel();
+            NppSession.SetCommandChecked(slot.ToggleCommand, true);
         }
 
         /// <summary>
@@ -236,11 +336,10 @@ namespace AIMarkdownPlusPlus
             uint code = notification.Header.Code;
             if (_startupError != null)
             {
-                // 시작에 실패했으면 알림을 처리할 모듈이 없다. 쓸 수 없는 "채팅 열기"만 메뉴에서 뺀다.
+                // 시작에 실패했으면 알림을 처리할 모듈이 없다. 쓸 수 없는 AI 명령만 메뉴에서 뺀다.
                 if (code == (uint)NppMsg.NPPN_READY)
                 {
-                    SafeCall.Run("PluginRoot.HideChatCommand", () =>
-                        PluginMenu.SetCommandVisible(_openChatCommand, _togglePanelCommand, false));
+                    SafeCall.Run("PluginRoot.HideAiCommands", () => SetAiCommandsVisible(false));
                 }
                 return;
             }
@@ -282,7 +381,7 @@ namespace AIMarkdownPlusPlus
                 // 이제 Notepad++가 메뉴를 만들었다. 설정에 맞게 맞춘다.
                 _menuReady = true;
                 SafeCall.Run("PluginRoot.SyncMenu", () => SyncMenu(_settings.Current));
-                if (IsSmokeTest) TogglePanel();
+                if (IsSmokeTest) RunModuleCommand(_slots[0], _slots[0].Manifest.Panel.ToggleCommandKey);
             }
             else
             {
@@ -297,8 +396,11 @@ namespace AIMarkdownPlusPlus
             Logger.Info("Shutting down");
             ForEachModule("Shutdown", module => module.Shutdown());
 
-            DisposeWebHost();
-            if (_panel != null) _panel.Dispose();
+            foreach (ModuleSlot slot in _slots)
+            {
+                DisposePanelWeb(slot);
+                if (slot.Form != null) slot.Form.Dispose();
+            }
             if (_ui != null) _ui.Dispose();
         }
 
@@ -310,99 +412,122 @@ namespace AIMarkdownPlusPlus
         private void ForEachModule(string operation, Action<IFeatureModule> action)
         {
             // 모듈 하나의 실패가 다른 모듈이나 Notepad++에 번지지 않게 따로 감싼다.
-            foreach (IFeatureModule module in _modules)
+            foreach (ModuleSlot slot in _slots)
             {
-                IFeatureModule current = module;
+                IFeatureModule current = slot.Module;
+                if (current == null) continue;
                 SafeCall.Run(current.Name + "." + operation, () => action(current));
             }
         }
 
-        // ── 패널 ─────────────────────────────────────────────────────────────
-
-        private void TogglePanel()
+        private void ForEachPanel(Action<PanelHost> action)
         {
-            SafeCall.Run("PluginRoot.TogglePanel", () =>
+            foreach (ModuleSlot slot in _slots)
             {
+                if (slot.Panel != null) action(slot.Panel);
+            }
+        }
+
+        /// <summary>"AI 기능 사용"이 꺼져 있으면 AI 모듈은 쓸 수 없다. Plan FR-04</summary>
+        private bool IsAvailable(ModuleSlot slot)
+        {
+            return !slot.Manifest.RequiresAi || _settings.Current.AiEnabled;
+        }
+
+        // ── 메뉴 명령 ────────────────────────────────────────────────────────
+
+        private void RunModuleCommand(ModuleSlot slot, string key)
+        {
+            SafeCall.Run("Command." + slot.Manifest.Name + "." + key, () =>
+            {
+                bool isToggle = slot.Manifest.Panel != null && slot.Manifest.Panel.ToggleCommandKey == key;
+
                 if (_startupError != null)
                 {
-                    ToggleStartupErrorPanel();
+                    // Notepad++가 시작하면서 지난번에 열려 있던 패널의 명령을 부를 수 있다.
+                    // AI 모듈의 명령은 쓸 수 있는지 알 수 없으므로 조용히 끝낸다.
+                    if (slot.Manifest.RequiresAi && isToggle) return;
+
+                    if (isToggle) ToggleStartupErrorPanel(slot);
+                    else ShowStartupError();
                     return;
                 }
 
-                try
+                // 메뉴에서 빠져 있어도 단축키나 패널 복원으로 불릴 수 있다. 아무것도 하지 않는다.
+                if (!IsAvailable(slot))
                 {
-                    if (_panel != null && _panel.IsShown)
-                    {
-                        _panel.HidePanel();
-                        OnPanelVisibilityChanged(false);
-                        return;
-                    }
+                    Logger.Info("Command ignored, module is off: " + slot.Manifest.Name + "." + key);
+                    return;
+                }
 
-                    ShowPanel();
-                }
-                catch (Exception ex) when (IsMissingDependency(ex))
-                {
-                    // WebView2 DLL이 빠진 경우는 패널을 처음 만들 때 드러난다.
-                    MarkStartupFailed(ex);
-                    if (_panel != null && _panel.IsShown) _panel.HidePanel();
-                    ToggleStartupErrorPanel();
-                }
+                if (isToggle) TogglePanel(slot);
+                else slot.Module.Execute(key);
             });
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private void ShowPanel()
+        private void RunRootCommand(string key)
         {
-            if (_panel == null) CreatePanel();
-            if (_panel.IsShown) return;
-
-            _panel.ShowPanel();
-            OnPanelVisibilityChanged(true);
-
-            _webHost.RetryIfFailed();
-            if (_webHost.State == WebViewState.NotStarted)
+            SafeCall.Run("Command." + key, () =>
             {
-                // 결과는 호스트가 로그와 안내문으로 남긴다.
-                var ignored = _webHost.InitializeAsync();
+                if (key == AboutCommand)
+                {
+                    ShowAbout();
+                    return;
+                }
+
+                if (_startupError != null)
+                {
+                    ShowStartupError();
+                    return;
+                }
+                if (key == SettingsCommand) ShowSettings();
+            });
+        }
+
+        // ── 패널 ─────────────────────────────────────────────────────────────
+
+        private void TogglePanel(ModuleSlot slot)
+        {
+            try
+            {
+                TogglePanelCore(slot);
+            }
+            catch (Exception ex) when (IsMissingDependency(ex))
+            {
+                // WebView2 DLL이 빠진 경우는 패널을 처음 만들 때 드러난다.
+                MarkStartupFailed(ex);
+                if (slot.Form != null && slot.Form.IsShown) slot.Form.HidePanel();
+                ToggleStartupErrorPanel(slot);
             }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void CreatePanel()
+        private static void TogglePanelCore(ModuleSlot slot)
         {
-            _panel = new DockPanelForm(_togglePanelCommand);
-            _panel.ClosedByUser += () => OnPanelVisibilityChanged(false);
-
-            _webHost = new WebViewHost(
-                _panel,
-                Path.Combine(_configDirectory, "WebView2"),
-                () => _settings.Current.DevToolsEnabled,
-                () => _host.GetCurrentDocument().Directory,
-                () => _settings.Current.AllowRemoteImages);
-            _webHost.MessageReceived += json => _router.Dispatch(json);
-            _webHost.PageLoading += () => _router.Reset();
+            if (slot.Panel.IsVisible) slot.Panel.Hide();
+            else slot.Panel.Show();
         }
 
-        private void OnPanelVisibilityChanged(bool visible)
+        private void OnPanelVisibilityChanged(ModuleSlot slot, bool visible)
         {
-            NppSession.SetCommandChecked(_togglePanelCommand, visible);
-            ForEachModule("OnPanelVisibilityChanged", module => module.OnPanelVisibilityChanged(visible));
+            NppSession.SetCommandChecked(slot.ToggleCommand, visible);
+
+            IFeatureModule module = slot.Module;
+            if (module != null)
+            {
+                SafeCall.Run(module.Name + ".OnPanelVisibilityChanged", () => module.OnPanelVisibilityChanged(visible));
+            }
         }
 
         // ── app.* 메시지 ─────────────────────────────────────────────────────
 
-        /// <summary>
-        /// 웹 페이지가 준비됐다. 초기 상태를 보낸 뒤 모듈에 알린다.
-        /// 라우터는 이 처리기가 끝난 뒤에 그동안 쌓인 메시지를 보낸다.
-        /// </summary>
-        private void OnWebReady(JObject payload)
+        /// <summary>app.init의 payload. module-2에서 { panel, theme, pluginName, version }으로 줄어든다.</summary>
+        private object InitPayload()
         {
-            if (_webHost != null) _webHost.NotifyPageReady();
-
             PluginSettings settings = _settings.Current;
             _lastTheme = ResolveTheme(settings);
 
-            _router.Post("app.init", new
+            return new
             {
                 theme = _lastTheme,
                 customCss = settings.CustomCss,
@@ -410,17 +535,7 @@ namespace AIMarkdownPlusPlus
                 activeTab = ActiveTabFor(settings),
                 pluginName = PluginInfo.Name,
                 version = PluginInfo.Version,
-            });
-
-            ForEachModule("OnWebReady", module => module.OnWebReady());
-        }
-
-        /// <summary>웹이 app.init을 적용했다. 호스트와 웹 사이의 왕복이 끝났다는 뜻이다.</summary>
-        private void OnWebInitialized(JObject payload)
-        {
-            Logger.Info("Web initialized: theme=" + (string)payload["theme"] +
-                        ", aiEnabled=" + (string)payload["aiEnabled"] +
-                        ", activeTab=" + (string)payload["activeTab"]);
+            };
         }
 
         private void OnTabChanged(JObject payload)
@@ -432,22 +547,20 @@ namespace AIMarkdownPlusPlus
             _settings.Update(settings => settings.ActiveTab = tab);
         }
 
-        private static void OnWebError(JObject payload)
-        {
-            Logger.Error("Web error: " + (string)payload["message"] +
-                         " at " + (string)payload["source"] + ":" + (string)payload["line"]);
-        }
-
         private void OnSettingsChanged(PluginSettings settings)
         {
             SafeCall.Run("PluginRoot.OnSettingsChanged", () =>
             {
                 SyncMenu(settings);
-                if (_webHost != null) _webHost.ApplyDevToolsSetting();
+                HideUnavailablePanels();
 
                 _lastTheme = ResolveTheme(settings);
-                _router.Post("app.theme", new { theme = _lastTheme, customCss = settings.CustomCss });
-                _router.Post("app.config", new { aiEnabled = settings.AiEnabled, activeTab = ActiveTabFor(settings) });
+                ForEachPanel(panel =>
+                {
+                    panel.ApplyDevToolsSetting();
+                    panel.Post("app.theme", new { theme = _lastTheme, customCss = settings.CustomCss });
+                    panel.Post("app.config", new { aiEnabled = settings.AiEnabled, activeTab = ActiveTabFor(settings) });
+                });
             });
 
             ForEachModule("OnSettingsChanged", module => module.OnSettingsChanged(settings));
@@ -459,7 +572,7 @@ namespace AIMarkdownPlusPlus
             if (theme == _lastTheme) return;
 
             _lastTheme = theme;
-            _router.Post("app.theme", new { theme, customCss = _settings.Current.CustomCss });
+            ForEachPanel(panel => panel.Post("app.theme", new { theme, customCss = _settings.Current.CustomCss }));
         }
 
         /// <summary>Design Ref: §4.3 테마 — "Notepad++ 따라가기"이면 Notepad++의 다크 모드를 따른다.</summary>
@@ -476,95 +589,75 @@ namespace AIMarkdownPlusPlus
             return settings.AiEnabled ? settings.ActiveTab : PluginSettings.ViewerTab;
         }
 
-        // ── 메뉴 명령 ────────────────────────────────────────────────────────
+        // ── 메뉴 상태 ────────────────────────────────────────────────────────
 
         /// <summary>
-        /// 메뉴를 설정에 맞춘다: 스크롤 동기화의 체크 표시, "채팅 열기"의 유무.
-        /// Design Ref: §4.3 탭과 AI 토글 — AI가 꺼져 있으면 "채팅 열기"를 메뉴에서 뺀다.
+        /// 메뉴를 현재 상태에 맞춘다: 모듈이 정한 체크 표시, AI 명령의 유무.
+        /// Design Ref: workspace-chat §3.2 — AI가 꺼져 있으면 AI 모듈의 명령을 메뉴에서 뺀다.
         /// </summary>
         private void SyncMenu(PluginSettings settings)
         {
             if (!_menuReady) return;
 
-            NppSession.SetCommandChecked(_syncScrollCommand, settings.SyncScroll);
-            PluginMenu.SetCommandVisible(_openChatCommand, _togglePanelCommand, settings.AiEnabled);
-        }
-
-        /// <summary>패널을 열고 채팅 탭으로 간다.</summary>
-        private void OpenChat()
-        {
-            SafeCall.Run("PluginRoot.OpenChat", () =>
+            foreach (ModuleSlot slot in _slots)
             {
-                if (StartupFailed()) return;
-                // 메뉴에서 빠져 있어도 단축키로는 불릴 수 있다.
-                if (!_settings.Current.AiEnabled) return;
-
-                ShowPanel();
-                if (_settings.Current.ActiveTab != PluginSettings.ChatTab)
+                foreach (KeyValuePair<string, bool> state in slot.Checked)
                 {
-                    _settings.Update(settings => settings.ActiveTab = PluginSettings.ChatTab);
+                    int index;
+                    if (slot.Commands.TryGetValue(state.Key, out index)) NppSession.SetCommandChecked(index, state.Value);
                 }
-            });
+            }
+            SetAiCommandsVisible(settings.AiEnabled);
         }
 
-        private void ToggleSyncScroll()
+        private void SetAiCommandsVisible(bool visible)
         {
-            SafeCall.Run("PluginRoot.ToggleSyncScroll", () =>
+            foreach (ModuleSlot slot in _slots)
             {
-                if (StartupFailed()) return;
-                _settings.Update(settings => settings.SyncScroll = !settings.SyncScroll);
-            });
+                if (!slot.Manifest.RequiresAi) continue;
+
+                // 등록 순서대로 넣어야 제자리에 들어간다.
+                foreach (int index in slot.Commands.Values.OrderBy(index => index))
+                {
+                    PluginMenu.SetCommandVisible(index, 0, visible);
+                }
+            }
         }
 
-        /// <summary>
-        /// 내보내기는 비동기로 돈다. 실패는 뷰어 모듈이 사용자에게 알리므로 여기서는 시작만 한다.
-        /// </summary>
-        private void RunExport(string name, Func<Task> export)
+        /// <summary>쓸 수 없게 된 모듈의 패널이 열려 있으면 숨긴다. Design Ref: workspace-chat §4.5</summary>
+        private void HideUnavailablePanels()
         {
-            SafeCall.Run("PluginRoot." + name, () =>
+            foreach (ModuleSlot slot in _slots)
             {
-                if (StartupFailed()) return;
-
-                Task task = export();
-                task.ContinueWith(
-                    finished => Logger.Error("Export task failed: " + name, finished.Exception),
-                    TaskContinuationOptions.OnlyOnFaulted);
-            });
+                if (slot.Panel != null && !IsAvailable(slot) && slot.Panel.IsVisible) slot.Panel.Hide();
+            }
         }
 
         private void ShowSettings()
         {
-            SafeCall.Run("PluginRoot.ShowSettings", () =>
+            using (var dialog = new SettingsDialog(_settings.Current))
             {
-                if (StartupFailed()) return;
-
-                using (var dialog = new SettingsDialog(_settings.Current))
-                {
-                    if (dialog.ShowDialog(new NppWindow()) != DialogResult.OK) return;
-                    _settings.Update(dialog.ApplyTo);
-                }
-            });
+                if (dialog.ShowDialog(new NppWindow()) != DialogResult.OK) return;
+                _settings.Update(dialog.ApplyTo);
+            }
         }
 
         private void ShowAbout()
         {
-            SafeCall.Run("PluginRoot.ShowAbout", () =>
-            {
-                MessageBox.Show(
-                    new NppWindow(),
-                    PluginInfo.Name + " " + PluginInfo.Version + "\r\n" +
-                    "Notepad++용 Markdown 뷰어 + AI 채팅 플러그인\r\n\r\n" +
-                    "MarkdownViewer++ (Savas Ziplies, MIT)에서 출발했습니다.\r\n\r\n" +
-                    "사용한 라이브러리\r\n" +
-                    "  Markdig (BSD-2-Clause)\r\n" +
-                    "  highlight.js (BSD-3-Clause)\r\n" +
-                    "  Microsoft Edge WebView2 SDK (BSD-3-Clause)\r\n" +
-                    "  Newtonsoft.Json (MIT)\r\n" +
-                    "  NppCSharpPluginPack (Apache-2.0)\r\n" +
-                    "라이선스 전문: " + System.IO.Path.Combine(PluginInfo.PluginDirectory, "licenses") + "\r\n\r\n" +
-                    "설정과 로그: " + _configDirectory,
-                    PluginInfo.Name + " 정보", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            });
+            MessageBox.Show(
+                new NppWindow(),
+                PluginInfo.Name + " " + PluginInfo.Version + "\r\n" +
+                "Notepad++용 Markdown 뷰어 + AI 채팅 플러그인\r\n\r\n" +
+                "MarkdownViewer++ (Savas Ziplies, MIT)에서 출발했습니다.\r\n\r\n" +
+                "사용한 라이브러리\r\n" +
+                "  Markdig (BSD-2-Clause)\r\n" +
+                "  highlight.js (BSD-3-Clause)\r\n" +
+                "  Microsoft Edge WebView2 SDK (BSD-3-Clause)\r\n" +
+                "  Newtonsoft.Json (MIT)\r\n" +
+                "  NppCSharpPluginPack (Apache-2.0)\r\n" +
+                "라이선스 전문: " + System.IO.Path.Combine(PluginInfo.PluginDirectory, "licenses") + "\r\n\r\n" +
+                "설정과 로그: " + _configDirectory,
+                PluginInfo.Name + " 정보", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 }

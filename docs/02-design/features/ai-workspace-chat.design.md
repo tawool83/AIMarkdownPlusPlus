@@ -50,7 +50,7 @@ C~E는 착수 전에 이 문서를 보강한다. 보강의 선행 조건(사내 
 ### 1.3 Design Principles
 
 - **선언은 데이터로, 동작은 모듈로.** 모듈의 이름, 패널, 메뉴는 의존 DLL 없이 읽을 수 있는 데이터(`ModuleManifest`)로 둔다. 의존 DLL이 빠져도 메뉴가 등록돼야 하기 때문이다(1단계 설계 §6.1).
-- **패널 하나에 묶음 하나.** 도킹 폼, WebView2 호스트, 메시지 라우터를 `PanelHost` 하나가 소유한다. 패널끼리는 메시지를 주고받지 않는다.
+- **패널 하나에 묶음 하나.** WebView2 호스트와 메시지 라우터를 `PanelHost` 하나가 소유한다. 도킹 폼은 `PluginRoot`가 만들어 넘긴다(시작 실패 안내에도 같은 폼을 쓰는데, 그때는 `PanelHost`가 없을 수 있다). 패널끼리는 메시지를 주고받지 않는다.
 - **브라우저 프로세스는 하나.** 두 패널의 WebView2는 같은 `CoreWebView2Environment`를 쓴다.
 - **모듈끼리는 모른다.** Viewer와 Chat은 서로를 참조하지 않는다. 작업 폴더는 Chat의 것이다.
 - **검증하지 못한 것은 먼저 실험한다.** 폴더 창 연동과 패널 안 키 입력은 해당 module의 첫 작업으로 실험하고, 결과에 따라 정해 둔 순서로 방법을 고른다.
@@ -93,7 +93,8 @@ Notepad++
          │
          ├─ ModuleSlot "viewer"
          │   ├─ ViewerManifest          선언: 패널(index.html), 명령 5개
-         │   ├─ PanelHost               DockPanelForm + WebViewHost + MessageRouter
+         │   ├─ DockPanelForm           (폼은 PluginRoot의 슬롯이 만든다)
+         │   ├─ PanelHost               WebViewHost + MessageRouter
          │   └─ ViewerModule            (1단계) + 명령 실행
          │
          └─ ModuleSlot "chat"           AI 기능 사용이 꺼져 있으면 패널도 메뉴도 없다
@@ -386,7 +387,7 @@ C 단계에서 `chat.send`, `chat.delta` 등을 추가한다(§12.1).
 - 만들기에 실패하면 `Task`를 버려, 다음에 패널을 열 때 다시 시도한다(1단계의 `RetryIfFailed`와 맞춘다).
 - 가상 호스트 매핑, CSP, 리소스 요청 필터는 `WebViewHost`마다 설정한다(컨트롤 단위 설정이다).
 - 채팅 패널은 `ServesDocumentImages = false`다. `doc.aimdpp.example` 요청은 404로 끝낸다. 원격 이미지 차단은 미리보기와 같은 설정(`AllowRemoteImages`)을 따른다.
-- 브라우저 프로세스가 죽으면 두 컨트롤 모두 `ProcessFailed`를 받는다. 복구는 1단계 규칙대로 컨트롤마다 한다(연속 3회 실패면 멈춤).
+- 브라우저 프로세스가 죽으면 두 컨트롤 모두 `ProcessFailed`를 받는다. 복구는 1단계 규칙대로 컨트롤마다 한다(연속 3회 실패면 멈춤). 죽은 프로세스의 환경을 다시 쓸 수 있는지 확인하지 않고, 먼저 복구하는 쪽이 `WebEnvironment.Invalidate`로 환경을 버려 새로 만들고 다른 쪽은 그 새 환경을 받는다.
 
 #### 시작 실패 (의존 DLL 누락)
 
@@ -521,7 +522,7 @@ public interface IFolderPanel
 |-----------|----------|----------------|
 | `ModuleManifest` 등 | `Infrastructure/Modules` | 모듈의 선언 (데이터) |
 | `MenuBuilder` | `Infrastructure/Modules` | 선언 → 정렬된 메뉴 항목 목록. 순수 함수. Notepad++를 모른다 |
-| `PanelHost` | `Infrastructure/Docking` | 패널 하나의 폼, WebView2, 라우터. `app.*` 처리. `IPanel` 구현 |
+| `PanelHost` | `Infrastructure/Docking` | 패널 하나의 WebView2, 라우터. `app.*` 처리. `IPanel` 구현. 폼은 받아서 쓴다 |
 | `WebEnvironment` | `Infrastructure/Web` | 공유 환경 |
 | `NppFolderPanel` | `Infrastructure/NppAdapters` | `IFolderPanel` 구현 |
 | `ViewerManifest` | `Viewer` | 미리보기의 선언 |
@@ -556,7 +557,8 @@ public sealed class ModuleContext
 }
 ```
 
-- `ModuleContext`는 모듈마다 하나씩 만든다. `Web`과 `Page`는 그 모듈의 패널 것이다.
+- `ModuleContext`는 모듈마다 하나씩 만든다. `Web`과 `Page`는 그 모듈의 패널 것이다. `Panel`과 `Menu`는 생성자의 선택 인자이고, 주지 않으면 아무것도 하지 않는 구현이 들어간다(테스트용).
+- 체크 표시는 모듈이 `Menu.SetChecked`로 정한다. 메뉴가 만들어지기 전(`Initialize`)에 정한 값은 `PluginRoot`가 기억했다가 명령을 등록할 때와 `NPPN_READY`에 적용한다.
 - 패널 여닫기는 `PluginRoot`와 `PanelHost`가 처리한다. 모듈은 `OnPanelVisibilityChanged`로 결과만 받는다.
 - `Execute`가 `async` 작업을 시작하면(내보내기) 모듈이 스스로 예외를 잡아 안내한다. 1단계의 `RunExport`가 `ViewerModule` 안으로 옮겨진다.
 - 추가되는 추상화: `INppHost.OpenFile(path)`(C 단계의 근거 파일 열기에도 쓴다. B 단계에서는 쓰는 곳이 없으므로 **C 단계에서 추가**한다), `IDialogService.ShowFolderPicker(initialDirectory)`, `IDialogService.Confirm(message)`.
@@ -762,6 +764,16 @@ public sealed class ModuleContext
 | 작업 폴더 | `module-3` | **첫 작업은 §4.5 폴더 창 연동 실험**. `Core/Workspace/*`, `WorkspaceController`, `IFolderPanel`과 `NppFolderPanel`, 폴더 선택 창, 설정 창의 작업 폴더, 메뉴 명령 둘, 채팅 페이지의 상태 표시 | `Core/Workspace/*`, `Chat/WorkspaceController.cs`, `NppAdapters/NppFolderPanel.cs`, `SettingsDialog.cs`, `assets/js/chat.js` | §8.2의 7~16, 18, 20, 22~24 통과. §8.3의 4, 5 통과. 실험 결과와 고른 방법을 §4.5에 기록 |
 | 마무리 | `module-4` | README(기능, 체크리스트 §8.4), 1단계 설계 문서의 탭 관련 절에 "이 문서로 대체" 표시, 이 문서 개정 | `README.md`, `docs/02-design/*` | 문서와 구현이 맞는다 |
 
+#### module-1 결과 (2026-12-11)
+
+- 단위 테스트 155개 통과(기존 139 + 신규 16). 스모크 기본, 다크+사용자 CSS+AI 통과.
+- Markdig, Newtonsoft.Json, WebView2.WinForms, WebView2.Core를 하나씩 뺀 실행에서 Notepad++가 살아 있고 메뉴가 등록된다. 안내 패널의 화면은 다시 캡처하지 않았다.
+- **module-2에서 걷어낼 임시 코드** (탭이 남아 있는 동안만 필요하다)
+  - `ChatManifest`: 패널이 없고 명령이 "채팅 열기"다. `ChatModule.Execute`가 미리보기 패널을 열고 채팅 탭으로 간다.
+  - `PluginRoot.CreateServices`: 패널이 없는 모듈에 첫 패널(미리보기)을 넘긴다.
+  - `PluginRoot.InitPayload`, `app.theme`, `app.config`, `app.tabChanged`: 1단계의 payload 그대로다.
+  - `PanelHost.OnWebInitialized`: 로그에 `aiEnabled`, `activeTab`을 남긴다.
+
 #### Recommended Session Plan
 
 | 세션 | 범위 | 비고 |
@@ -855,7 +867,7 @@ Core/Tasks/
 | 실행 중인 Notepad++에 넘긴 `ws-test` 폴더가 폴더 창에 떴는지 | 사용자 확인 대기 (2026-12-11 실험) | 답을 받는 대로 §1.4에 기록 |
 | Notepad++가 폴더 창의 폴더를 재시작 뒤에 복원하는지 (폴더 창을 닫은 채 끈 경우 포함) | 미검증 | module-3 |
 | 패널 안 키 입력 (§4.5) | 미검증 | module-2의 첫 작업 |
-| 브라우저 프로세스가 죽은 뒤 같은 `CoreWebView2Environment`로 컨트롤을 다시 만들 수 있는지 | 미검증. 안 되면 `WebEnvironment`가 환경을 새로 만든다 | module-1 |
+| 브라우저 프로세스가 죽은 뒤의 복구 | 확인할 필요가 없게 구현했다(환경을 버리고 새로 만든다. §4.5). 실제로 프로세스를 죽여 보는 시험은 하지 않았다 | module-2에서 두 패널로 확인 |
 | 두 패널을 같은 쪽에 도킹했을 때 Notepad++의 기본 배치(탭으로 겹침 또는 나눔) | 미확인. 기본 위치를 다르게 줄지(채팅은 아래쪽 등) 보고 정한다 | module-2 |
 | AI를 끈 상태에서 작업 폴더 메뉴를 숨기는 것이 맞는지 | 이 문서의 결정(숨김). 작업 폴더는 채팅을 위한 것이기 때문이다. 다르게 원하면 `ChatManifest`의 명령을 별도 모듈로 옮기면 된다 | 검토 때 |
 | 1단계 브랜치 마무리와 새 브랜치의 순서 | 미정 | module-1 착수 때 |
@@ -868,3 +880,4 @@ Core/Tasks/
 | Version | Date | Changes | Author |
 |---------|------|---------|--------|
 | 0.1 | 2026-12-11 | 초안. 설계안 B(모듈이 패널을 소유). A, B 단계 상세, C~E 개요 | tawool83 |
+| 0.2 | 2026-12-11 | module-1 구현 반영: 폼은 PluginRoot가 소유, 환경 무효화, 체크 표시의 적용 시점, module-1 결과 | tawool83 |
