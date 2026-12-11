@@ -1314,6 +1314,17 @@ module-5에서는 답을 글자 그대로 보이므로 `html` 자리에 `text`�
 
 module-5가 가장 크다. 끝나면 실제 키로 사람이 한 번 확인한 뒤 다음으로 간다.
 
+**module-7 결과 (2026-12-11)**
+
+- 파일 쓰기는 `Infrastructure/Settings/RecordStore`(`IRecordStore`)가 한다. `{설정 폴더}\chats\{묶음}\{이름}.json`, 임시 파일에 쓰고 바꿔치기한다. 묶음과 이름은 `^[a-z0-9][a-z0-9-]{0,63}$`만 받아 경로 밖으로 나가지 못한다. Chat 폴더가 `System.IO`를 직접 쓰지 않는 규칙(§2.3)을 지키려고 나눴다.
+- `Chat/ChatHistoryStore`: 폴더 키(Root 소문자의 SHA-256 앞 16자리, 없으면 `none`), 제목(첫 질문 첫 줄 40자), 목록(최근 순), 읽기, 저장, 삭제. 파일 모양: `{ version, id, title, createdAt, updatedAt, workFolder, turns: [{ role, text, state, error, provider, model, raw, inputTokens, outputTokens }] }`. 첨부(`attachments`)는 module-8에서 더한다. 깨졌거나 질문·답이 짝을 이루지 않는 파일은 건너뛰고 로그에 남긴다.
+- `ChatSession`에 `Id`(`yyyyMMdd-HHmmss-xxxx`, UTC), `Title`, `CreatedAt`, `UpdatedAt`. `Clear`는 없앴다(새 대화는 새 `ChatSession`).
+- `ChatController`: `SetWorkFolder(root)`(그 폴더의 가장 최근 대화를 연다, 진행 중인 요청은 멈추고 중단으로 남긴다), `OpenConversation`, `DeleteConversation`(확인을 받는다, 지금 대화면 다음 것을 연다), `NewConversation`(지금 대화는 남는다, 빈 대화에서는 아무것도 안 한다). 답이 끝날 때와 멈출 때 저장한다. 질문이 없는 대화는 저장하지 않는다. 웹이 보낸 ID는 목록에 있는 것만 받는다.
+- `WorkspaceController.Changed`: 폴더를 지정하거나 설정 창에서 바꿨을 때 한 번. `ChatModule`이 `SetWorkFolder`에 잇는다.
+- 화면: 머리 아래 대화 막대(목록, [새 대화], [삭제]). 기록이 없고 지금 대화도 비어 있으면 숨긴다. 메시지 `chat.conversations`, `chat.open`, `chat.delete`와 `chat.conversation`의 `id`, `title`(§14.10).
+- 보관 기간: **자동으로 지우지 않는다.** 사용자가 [삭제]로 지운다. 파일이 많아져 목록을 여는 것이 느려지면 다시 본다(§15).
+- 테스트 385 → 398. 스모크: 가짜 공급자의 답 뒤에 `conversations=1`, `chats\none\…json`이 생긴다.
+
 **module-6 결과 (2026-12-11)**
 
 - `MarkdownRenderer`를 `Infrastructure/Markdown`으로 옮겼다. 채팅용 설정(`ForChat`: 원시 HTML 끔, 줄 번호 없음)과 코드 블록 목록(`CodeSnippet`, HTML의 `data-code` 순번)을 더했다. 링크 규칙은 `Infrastructure/Hosting/LinkPolicy`로 옮겨 두 패널이 함께 쓴다.
@@ -1341,7 +1352,7 @@ module-5가 가장 크다. 끝나면 실제 키로 사람이 한 번 확인한 �
 | 긴 대화: 컨텍스트 한도에 가까워졌을 때. 지금은 413이나 400이 나면 "새 대화를 시작해 주세요"로 안내한다. 요약해서 줄이는 것은 하지 않는다 | 써 본 뒤 |
 | `effort`를 설정으로 열지, 모델을 답변 중간에 바꾸는 경우의 안내 | module-5 뒤 |
 | 토큰 사용량과 비용을 화면에 보일지. 지금은 로그에만 남긴다 | module-7 뒤 |
-| 기록의 보관 기간과 정리 | module-7 |
+| 기록의 보관 기간과 정리. module-7에서는 자동으로 지우지 않기로 했다. 목록이 느려지면 다시 본다 | 필요할 때 |
 | OpenAI 호환의 실제 연결 확인 | Ollama 설치 뒤 |
 
 ---
@@ -1360,3 +1371,4 @@ module-5가 가장 크다. 끝나면 실제 키로 사람이 한 번 확인한 �
 | 0.8 | 2026-12-11 | module-5 구현 반영: 풀 수 없는 키는 지우지 않고 `bad-key`로 안내, 고지 기록은 호스트 이름, module-5의 메시지 모양(`text`), 스모크 `badkey`, module-5 결과 | tawool83 |
 | 0.9 | 2026-12-11 | 사용자 결정: 진행 순서를 C → E → D로 바꾸고 D(색인)를 선택 단계로 돌렸다. §12에 순서 안내, E의 도구 루프 규칙, E의 module(11~15)과 착수 전에 정할 것(§12.5)을 더했다 | tawool83 |
 | 0.10 | 2026-12-11 | module-6 구현 반영: 답 안의 이미지는 불러오지 않음, 메시지 모양(`html`, `chat.codeResult`, `chat.openLink`), [이어서]는 보통의 질문으로, module-6 결과 | tawool83 |
+| 0.11 | 2026-12-11 | module-7 구현 반영: 파일 쓰기는 `RecordStore`로 나눔, 기록 파일 모양, 자동 삭제 없음, module-7 결과 | tawool83 |

@@ -23,6 +23,13 @@
   </div>
 
   <!-- 대화. 말풍선은 chat.js가 만든다 (Design Ref: workspace-chat §14.11) -->
+  <!-- 이 작업 폴더의 대화들. 기록이 있거나 지금 대화에 질문이 있을 때만 보인다 -->
+  <nav id="history" class="history" hidden>
+    <select id="conversation-list" aria-label="지난 대화"></select>
+    <button type="button" id="new-chat" class="link-button">새 대화</button>
+    <button type="button" id="delete-chat" class="link-button">삭제</button>
+  </nav>
+
   <section id="messages" class="panel-body messages">
     <p id="empty" class="empty"></p>
     <div id="turns"></div>
@@ -39,7 +46,6 @@
     <div class="composer-row">
       <span class="composer-info">
         <span id="send-hint" class="hint"></span>
-        <button type="button" id="new-chat" class="link-button" hidden>새 대화</button>
       </span>
       <button type="button" id="send" disabled>보내기</button>
     </div>

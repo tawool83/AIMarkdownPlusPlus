@@ -1,0 +1,225 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using AIMarkdownPlusPlus.Core.Providers;
+using AIMarkdownPlusPlus.Infrastructure.Abstractions;
+using AIMarkdownPlusPlus.Infrastructure.Hosting;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace AIMarkdownPlusPlus.Chat
+{
+    /// <summary>대화 목록의 한 줄.</summary>
+    public sealed class ConversationSummary
+    {
+        public ConversationSummary(string id, string title, DateTime updatedAt)
+        {
+            Id = id;
+            Title = title;
+            UpdatedAt = updatedAt;
+        }
+
+        public string Id { get; }
+
+        public string Title { get; }
+
+        public DateTime UpdatedAt { get; }
+    }
+
+    /// <summary>
+    /// 대화 기록: {설정 폴더}\chats\{폴더 키}\{대화 ID}.json. Design Ref: workspace-chat §14.7 기록 (FR-15)
+    ///
+    /// 폴더 키는 작업 폴더 Root(소문자)의 SHA-256 앞 16자리다. 작업 폴더가 없으면 "none".
+    /// 기록은 암호화하지 않는다(설정 폴더는 사용자 프로필 안이다). 깨진 파일은 건너뛰고 로그에 남긴다.
+    /// 웹에서 온 대화 ID는 저장소가 다시 검사한다(영문 소문자, 숫자, '-'만).
+    /// </summary>
+    public sealed class ChatHistoryStore
+    {
+        public const string NoFolder = "none";
+        public const int TitleLength = 40;
+        private const int Version = 1;
+
+        private readonly IRecordStore _records;
+
+        public ChatHistoryStore(IRecordStore records)
+        {
+            _records = records ?? throw new ArgumentNullException(nameof(records));
+        }
+
+        /// <summary>작업 폴더의 Root(WorkspacePath가 다듬은 값) → 폴더 키. 적힌 대소문자가 달라도 같은 키다.</summary>
+        public static string FolderKey(string root)
+        {
+            if (string.IsNullOrEmpty(root)) return NoFolder;
+
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(root.ToLowerInvariant()));
+                var key = new StringBuilder(16);
+                for (int i = 0; i < 8; i++) key.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+                return key.ToString();
+            }
+        }
+
+        /// <summary>대화 제목: 첫 질문의 첫 줄, 앞 40자.</summary>
+        public static string TitleOf(string question)
+        {
+            string line = (question ?? "").Trim();
+            int newline = line.IndexOfAny(new[] { '\r', '\n' });
+            if (newline >= 0) line = line.Substring(0, newline).Trim();
+            if (line.Length > TitleLength) line = line.Substring(0, TitleLength).TrimEnd() + "…";
+            return line.Length == 0 ? "새 대화" : line;
+        }
+
+        /// <summary>최근 순. 읽지 못한 파일은 빠진다.</summary>
+        public IReadOnlyList<ConversationSummary> List(string folderKey)
+        {
+            var items = new List<ConversationSummary>();
+            foreach (string id in _records.List(folderKey))
+            {
+                JObject record = ReadRecord(folderKey, id);
+                if (record == null) continue;
+
+                items.Add(new ConversationSummary(id, (string)record["title"] ?? "새 대화", ReadTime(record["updatedAt"])));
+            }
+
+            return items
+                .OrderByDescending(item => item.UpdatedAt)
+                .ThenByDescending(item => item.Id, StringComparer.Ordinal)
+                .ToArray();
+        }
+
+        /// <summary>대화 한 건. 없거나 깨졌으면 null.</summary>
+        public ChatSession Load(string folderKey, string id)
+        {
+            JObject record = ReadRecord(folderKey, id);
+            if (record == null) return null;
+
+            try
+            {
+                var session = new ChatSession(id, ReadTime(record["createdAt"]))
+                {
+                    Title = (string)record["title"],
+                    UpdatedAt = ReadTime(record["updatedAt"]),
+                };
+
+                var turns = record["turns"] as JArray ?? new JArray();
+                foreach (JObject turn in turns.OfType<JObject>())
+                {
+                    ChatRole role = (string)turn["role"] == "assistant" ? ChatRole.Assistant : ChatRole.User;
+                    ChatMessage message = session.Append(role, (string)turn["text"]);
+                    message.State = ParseState((string)turn["state"]);
+                    message.Error = (string)turn["error"];
+                    message.Provider = (string)turn["provider"];
+                    message.Model = (string)turn["model"];
+                    message.Raw = turn["raw"] as JArray;
+                    message.InputTokens = (long?)turn["inputTokens"] ?? 0;
+                    message.OutputTokens = (long?)turn["outputTokens"] ?? 0;
+                }
+
+                if (!session.IsWellFormed)
+                {
+                    Logger.Warn("Chat history: skipped a conversation whose turns are not in pairs: " + id);
+                    return null;
+                }
+                return session;
+            }
+            catch (Exception ex) when (ex is JsonException || ex is InvalidCastException || ex is FormatException || ex is ArgumentException)
+            {
+                Logger.Warn("Chat history: skipped an unreadable conversation " + id + ": " + ex.GetType().Name);
+                return null;
+            }
+        }
+
+        public bool Save(string folderKey, string workFolder, ChatSession session)
+        {
+            var record = new JObject
+            {
+                ["version"] = Version,
+                ["id"] = session.Id,
+                ["title"] = session.Title,
+                ["createdAt"] = session.CreatedAt.ToString("o", CultureInfo.InvariantCulture),
+                ["updatedAt"] = session.UpdatedAt.ToString("o", CultureInfo.InvariantCulture),
+                ["workFolder"] = workFolder,
+                ["turns"] = new JArray(session.Messages.Select(Describe)),
+            };
+
+            return _records.Write(folderKey, session.Id, record.ToString(Formatting.Indented));
+        }
+
+        public bool Delete(string folderKey, string id)
+        {
+            return _records.Delete(folderKey, id);
+        }
+
+        private static JObject Describe(ChatMessage message)
+        {
+            var turn = new JObject
+            {
+                ["role"] = message.Role == ChatRole.User ? "user" : "assistant",
+                ["text"] = message.Text,
+            };
+            if (message.Role == ChatRole.Assistant)
+            {
+                // 받는 중에 저장되면(작업 폴더를 바꿀 때) 중단된 것으로 남긴다.
+                turn["state"] = message.State == ChatMessageState.Streaming ? "cancelled" : message.StateName;
+                if (message.Error != null) turn["error"] = message.Error;
+                if (message.Provider != null) turn["provider"] = message.Provider;
+                if (message.Model != null) turn["model"] = message.Model;
+                if (message.Raw != null) turn["raw"] = message.Raw;
+                if (message.InputTokens > 0 || message.OutputTokens > 0)
+                {
+                    turn["inputTokens"] = message.InputTokens;
+                    turn["outputTokens"] = message.OutputTokens;
+                }
+            }
+            return turn;
+        }
+
+        private JObject ReadRecord(string folderKey, string id)
+        {
+            string text = _records.Read(folderKey, id);
+            if (text == null) return null;
+
+            try
+            {
+                var record = JsonConvert.DeserializeObject(text, new JsonSerializerSettings { DateParseHandling = DateParseHandling.None }) as JObject;
+                if (record == null || (string)record["id"] != id || !(record["turns"] is JArray))
+                {
+                    Logger.Warn("Chat history: skipped a conversation file with an unexpected shape: " + id);
+                    return null;
+                }
+                return record;
+            }
+            catch (JsonException ex)
+            {
+                Logger.Warn("Chat history: skipped a broken conversation file " + id + ": " + ex.GetType().Name);
+                return null;
+            }
+        }
+
+        private static DateTime ReadTime(JToken token)
+        {
+            DateTime time;
+            string text = token != null && token.Type == JTokenType.String ? (string)token : null;
+            return text != null && DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out time)
+                ? time.ToUniversalTime()
+                : DateTime.MinValue;
+        }
+
+        private static ChatMessageState ParseState(string state)
+        {
+            switch (state)
+            {
+                case "max-tokens": return ChatMessageState.MaxTokens;
+                case "refused": return ChatMessageState.Refused;
+                case "cancelled":
+                case "streaming": return ChatMessageState.Cancelled;
+                case "error": return ChatMessageState.Error;
+                default: return ChatMessageState.Completed;
+            }
+        }
+    }
+}

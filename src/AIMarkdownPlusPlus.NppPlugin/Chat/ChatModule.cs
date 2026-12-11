@@ -28,7 +28,12 @@ namespace AIMarkdownPlusPlus.Chat
             _context = context;
             _workspace = new WorkspaceController(context);
             _providers = ProviderFactory.FromEnvironment();
-            _chat = new ChatController(context, _providers.Resolve);
+            var history = new ChatHistoryStore(new RecordStore(context.Host.ConfigDirectory, "chats"));
+            _chat = new ChatController(context, _providers.Resolve, history: history);
+
+            // 대화 기록은 작업 폴더마다 따로다. Design Ref: workspace-chat §14.7 기록
+            _chat.SetWorkFolder(_workspace.Current != null ? _workspace.Current.Root : null);
+            _workspace.Changed += workspace => _chat.SetWorkFolder(workspace != null ? workspace.Root : null);
 
             // 웹에서 오는 메시지는 경로를 싣지 않는다. 폴더는 호스트의 선택 창으로만 정한다. Design Ref: workspace-chat §7
             context.Web.On("chat.rendered", OnRendered);
@@ -46,6 +51,13 @@ namespace AIMarkdownPlusPlus.Chat
             context.Web.On("chat.cancel", payload => _chat.Cancel());
             context.Web.On("chat.retry", payload => context.Ui.Post(() => _chat.Retry()));
             context.Web.On("chat.new", payload => _chat.NewConversation());
+            context.Web.On("chat.open", payload => _chat.OpenConversation((string)payload["id"]));
+            // 지우기는 확인 창을 띄우므로 처리기가 끝난 뒤에 한다.
+            context.Web.On("chat.delete", payload =>
+            {
+                string id = (string)payload["id"];
+                context.Ui.Post(() => _chat.DeleteConversation(id));
+            });
             context.Web.On("chat.openSettings", payload => context.Ui.Post(() => context.App.OpenSettings()));
             context.Web.On("chat.continue", payload => context.Ui.Post(() => _chat.Continue()));
             context.Web.On("chat.openLink", payload => _chat.OpenLink((string)payload["href"]));
@@ -123,6 +135,7 @@ namespace AIMarkdownPlusPlus.Chat
                         ", ready=" + (string)payload["ready"] +
                         ", busy=" + (string)payload["busy"] +
                         ", turns=" + (string)payload["turns"] +
+                        ", conversations=" + (string)payload["conversations"] +
                         ", last=" + (string)payload["lastState"] +
                         ", codeBlocks=" + (string)payload["lastCodeBlocks"] +
                         ", highlighted=" + (string)payload["lastHighlighted"]);

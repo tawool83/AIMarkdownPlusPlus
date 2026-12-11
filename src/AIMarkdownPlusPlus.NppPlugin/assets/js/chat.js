@@ -19,6 +19,12 @@ const input = document.getElementById('input');
 const send = document.getElementById('send');
 const hint = document.getElementById('send-hint');
 const newChat = document.getElementById('new-chat');
+const history = document.getElementById('history');
+const conversationList = document.getElementById('conversation-list');
+const deleteChat = document.getElementById('delete-chat');
+
+// 이 작업 폴더의 대화 목록과 지금 대화. 호스트가 보내 준다.
+let conversations = { items: [], currentId: null };
 
 // 호스트가 마지막으로 알려 준 상태. 호스트가 기준이고 여기는 사본이다.
 let chat = { ready: null, reason: null, provider: null, model: null, busy: false };
@@ -216,7 +222,38 @@ function addTurn(turn, isLast) {
 function refreshEmpty() {
   empty.hidden = turns.children.length > 0;
   empty.textContent = chat.ready ? (workspaceHint ? workspaceHint + ' ' : '') + '무엇이든 물어보세요.' : workspaceHint;
-  newChat.hidden = turns.children.length === 0;
+  refreshHistory();
+}
+
+function shortTime(iso) {
+  const time = new Date(iso);
+  if (Number.isNaN(time.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return (time.getMonth() + 1) + '/' + time.getDate() + ' ' + pad(time.getHours()) + ':' + pad(time.getMinutes());
+}
+
+/** 대화 목록. 지금 대화가 아직 기록에 없으면(새 대화) 맨 위에 "새 대화"로 보인다. */
+function refreshHistory() {
+  const items = conversations.items || [];
+  const hasTurns = turns.children.length > 0;
+  const saved = items.some((item) => item.id === conversations.currentId);
+
+  conversationList.textContent = '';
+  if (!saved) {
+    const option = element('option', null, '새 대화');
+    option.value = conversations.currentId || '';
+    conversationList.append(option);
+  }
+  for (const item of items) {
+    const option = element('option', null, item.title + '  ·  ' + shortTime(item.updatedAt));
+    option.value = item.id;
+    conversationList.append(option);
+  }
+  conversationList.value = conversations.currentId || '';
+
+  history.hidden = items.length === 0 && !hasTurns;
+  newChat.disabled = !hasTurns;
+  deleteChat.disabled = !saved;
 }
 
 function refreshComposer() {
@@ -244,6 +281,7 @@ function report() {
     ready: chat.ready,
     busy: chat.busy === true,
     turns: turns.children.length,
+    conversations: (conversations.items || []).length,
     lastState: last ? last.dataset.state : null,
     lastChars: lastText ? lastText.textContent.length : 0,
     lastCodeBlocks: lastAnswer ? Number(lastAnswer.dataset.codeBlocks || 0) : 0,
@@ -288,7 +326,13 @@ on('chat.state', (payload) => {
   report();
 });
 
+on('chat.conversations', (payload) => {
+  conversations = { items: payload.items || [], currentId: payload.currentId || null };
+  refreshHistory();
+});
+
 on('chat.conversation', (payload) => {
+  conversations.currentId = payload.id || conversations.currentId;
   turns.textContent = '';
   const list = payload.turns || [];
   list.forEach((turn, index) => addTurn(turn, index === list.length - 1));
@@ -352,6 +396,14 @@ input.addEventListener('keydown', (event) => {
 });
 
 newChat.addEventListener('click', () => post('chat.new', {}));
+deleteChat.addEventListener('click', () => {
+  if (conversations.currentId) post('chat.delete', { id: conversations.currentId });
+});
+conversationList.addEventListener('change', () => {
+  const id = conversationList.value;
+  // 고른 값은 호스트가 대화를 보내 줄 때까지 그대로 둔다. 열지 못하면 목록이 다시 온다.
+  if (id && id !== conversations.currentId) post('chat.open', { id });
+});
 document.getElementById('open-settings').addEventListener('click', () => post('chat.openSettings', {}));
 
 document.getElementById('notice-close').addEventListener('click', () => {

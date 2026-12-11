@@ -56,6 +56,9 @@ namespace AIMarkdownPlusPlus.Chat
         /// <summary>지금의 작업 폴더. 지정하지 않았거나 쓸 수 없는 값이면 null.</summary>
         public WorkspacePath Current => _workspace;
 
+        /// <summary>작업 폴더가 바뀌었다(지정, 설정 창). 대화 기록을 그 폴더의 것으로 바꾼다. 값은 Current와 같다.</summary>
+        public event Action<WorkspacePath> Changed;
+
         /// <summary>
         /// 폴더가 지금 있는지 확인하고 파일을 다시 센 뒤 채팅 패널에 알린다.
         /// 채팅 패널이 준비됐을 때와 다시 보일 때 부른다. 폴더 창은 건드리지 않는다
@@ -133,6 +136,7 @@ namespace AIMarkdownPlusPlus.Chat
             bool hadWorkspace = _workspace != null;
             Load(folder);
             Logger.Info("Work folder changed in settings: " + (folder.Length == 0 ? "(none)" : folder));
+            RaiseChanged();
 
             // AI가 꺼져 있으면 값만 따라가고 폴더 창은 건드리지 않는다.
             if (_workspace == null || !settings.AiEnabled || !_workspace.Exists())
@@ -232,6 +236,13 @@ namespace AIMarkdownPlusPlus.Chat
             bool opened = _context.FolderPanel.Open(workspace.Root);
             PostState();
             PostOpenResult(opened, hadWorkspace);
+            RaiseChanged();
+        }
+
+        private void RaiseChanged()
+        {
+            Action<WorkspacePath> handler = Changed;
+            if (handler != null) handler(_workspace);
         }
 
         private void Load(string folder)

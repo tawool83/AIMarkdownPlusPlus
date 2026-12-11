@@ -46,6 +46,11 @@ namespace AIMarkdownPlusPlus.Chat
         /// <summary>공급자가 돌려준 내용 블록. 끝까지 받은 답에만 있다.</summary>
         public JArray Raw { get; set; }
 
+        /// <summary>이 답에 쓴 토큰 수. 기록에만 남긴다.</summary>
+        public long InputTokens { get; set; }
+
+        public long OutputTokens { get; set; }
+
         /// <summary>답을 그린 HTML. 받기가 끝나면 채운다. 받는 중에는 null.</summary>
         public string Html { get; set; }
 
@@ -71,30 +76,76 @@ namespace AIMarkdownPlusPlus.Chat
     }
 
     /// <summary>
-    /// 대화 한 건. 지금은 메모리에만 있다(저장은 module-7). Design Ref: workspace-chat §14.7
+    /// 대화 한 건. ChatHistoryStore가 파일로 남긴다. Design Ref: workspace-chat §14.7
     /// 차례는 항상 질문 하나와 답 하나의 짝으로 쌓인다.
     /// </summary>
     public sealed class ChatSession
     {
+        private static readonly Random Ids = new Random();
+
         private readonly List<ChatMessage> _messages = new List<ChatMessage>();
         private int _nextId;
+
+        public ChatSession(string id, DateTime createdAt)
+        {
+            Id = id ?? throw new ArgumentNullException(nameof(id));
+            CreatedAt = createdAt;
+            UpdatedAt = createdAt;
+        }
+
+        /// <summary>새 대화. ID는 시각과 임의 값이다(파일 이름이 된다: 영문 소문자, 숫자, '-').</summary>
+        public static ChatSession Start(DateTime now)
+        {
+            int random;
+            lock (Ids) random = Ids.Next(0x10000);
+            string id = now.ToUniversalTime().ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) +
+                        "-" + random.ToString("x4", System.Globalization.CultureInfo.InvariantCulture);
+            return new ChatSession(id, now.ToUniversalTime());
+        }
+
+        public string Id { get; }
+
+        /// <summary>첫 질문의 앞부분. 아직 질문이 없으면 null.</summary>
+        public string Title { get; set; }
+
+        public DateTime CreatedAt { get; }
+
+        public DateTime UpdatedAt { get; set; }
 
         public IReadOnlyList<ChatMessage> Messages => _messages;
 
         /// <summary>질문과, 그 답이 들어갈 빈 말풍선을 더한다.</summary>
         public ChatMessage AddExchange(string question, out ChatMessage answer)
         {
-            var user = new ChatMessage(NextId(), ChatRole.User, question);
-            answer = new ChatMessage(NextId(), ChatRole.Assistant, "") { State = ChatMessageState.Streaming };
-            _messages.Add(user);
-            _messages.Add(answer);
+            if (Title == null) Title = ChatHistoryStore.TitleOf(question);
+            ChatMessage user = Append(ChatRole.User, question);
+            answer = Append(ChatRole.Assistant, "");
+            answer.State = ChatMessageState.Streaming;
             return user;
         }
 
-        /// <summary>
-        /// 마지막 답이 끝까지 오지 않았으면(오류, 중단, 거절) 그 질문과 답을 빼고 질문 글을 돌려준다.
-        /// 다시 시도할 것이 없으면 null.
-        /// </summary>
+        /// <summary>말풍선 하나를 그대로 더한다. 기록을 읽을 때 쓴다.</summary>
+        internal ChatMessage Append(ChatRole role, string text)
+        {
+            var message = new ChatMessage(NextId(), role, text);
+            _messages.Add(message);
+            return message;
+        }
+
+        /// <summary>질문과 답이 번갈아 짝을 이루는가. 기록을 읽은 뒤 검사한다.</summary>
+        internal bool IsWellFormed
+        {
+            get
+            {
+                if (_messages.Count % 2 != 0) return false;
+                for (int i = 0; i < _messages.Count; i++)
+                {
+                    if (_messages[i].Role != (i % 2 == 0 ? ChatRole.User : ChatRole.Assistant)) return false;
+                }
+                return true;
+            }
+        }
+
         public ChatMessage Find(string id)
         {
             foreach (ChatMessage message in _messages)
@@ -107,6 +158,10 @@ namespace AIMarkdownPlusPlus.Chat
         /// <summary>마지막 말풍선. 없으면 null.</summary>
         public ChatMessage Last => _messages.Count > 0 ? _messages[_messages.Count - 1] : null;
 
+        /// <summary>
+        /// 마지막 답이 끝까지 오지 않았으면(오류, 중단, 거절) 그 질문과 답을 빼고 질문 글을 돌려준다.
+        /// 다시 시도할 것이 없으면 null.
+        /// </summary>
         public string RemoveLastFailedExchange()
         {
             if (_messages.Count < 2) return null;
@@ -122,11 +177,6 @@ namespace AIMarkdownPlusPlus.Chat
 
             _messages.RemoveRange(_messages.Count - 2, 2);
             return user.Text;
-        }
-
-        public void Clear()
-        {
-            _messages.Clear();
         }
 
         /// <summary>

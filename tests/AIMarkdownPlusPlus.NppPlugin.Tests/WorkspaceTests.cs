@@ -712,6 +712,24 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Equal(2, (int)_web.Last("chat.workspace")["documentCount"]);
         }
 
+        [Fact]
+        public void Changed_is_raised_once_for_each_new_folder()
+        {
+            // 대화 기록은 이 알림으로 작업 폴더의 것으로 바뀐다. Design Ref: workspace-chat §14.7 기록
+            _settings.Update(settings => settings.AiEnabled = true);
+            WorkspaceController controller = NewController();
+            var seen = new List<string>();
+            controller.Changed += workspace => seen.Add(workspace == null ? null : workspace.Root);
+
+            _dialogs.FolderToPick = _folder;
+            controller.Pick();
+            controller.Pick();                                                     // 같은 폴더
+            _settings.Update(settings => settings.WorkFolder = _folder + "\\");    // 같은 폴더, 다른 모양
+            _settings.Update(settings => settings.WorkFolder = "");
+
+            Assert.Equal(new[] { _folder, null }, seen);
+        }
+
         [Theory]
         [InlineData(@"{0}\")]
         [InlineData(@"{0}\.")]

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -19,6 +21,7 @@ namespace AIMarkdownPlusPlus.Chat
     ///
     /// 공개 멤버는 모두 UI 스레드에서 부른다. 공급자 호출만 다른 스레드에서 돌고 결과는 UI 스레드로 돌아온다.
     /// 한 번에 요청은 하나다. 받는 중에 온 질문은 무시한다.
+    /// 대화는 작업 폴더마다 따로 쌓이고, 답이 끝날 때마다 기록에 남긴다(ChatHistoryStore).
     /// 로그에는 공급자, 모델, 끝난 이유, 토큰 수만 남긴다. 키, 질문, 답은 남기지 않는다.
     /// </summary>
     public sealed class ChatController
@@ -85,25 +88,42 @@ namespace AIMarkdownPlusPlus.Chat
         private readonly ModuleContext _context;
         private readonly Func<PluginSettings, ProviderSetup> _resolve;
         private readonly Action<Action> _background;
-        private readonly ChatSession _session = new ChatSession();
         private readonly ChatRenderer _renderer = new ChatRenderer();
+        private readonly ChatHistoryStore _history;
+        private readonly Func<DateTime> _now;
         private readonly IUiTimer _timer;
+        private ChatSession _session;
         private Run _run;
+
+        // 지금 보여주는 작업 폴더의 기록. null이면 아직 정하지 않았다(SetWorkFolder 전).
+        private string _folderKey;
+        private string _workFolder;
+        private List<ConversationSummary> _conversations = new List<ConversationSummary>();
 
         /// <param name="resolve">설정 → 공급자. 테스트는 가짜 공급자를 주는 것을 넘긴다.</param>
         /// <param name="background">공급자 호출을 돌릴 곳. 기본값은 스레드 풀이다.</param>
+        /// <param name="history">대화 기록. null이면 남기지 않는다.</param>
+        /// <param name="now">지금 시각(UTC). 테스트가 바꾼다.</param>
         public ChatController(
             ModuleContext context,
             Func<PluginSettings, ProviderSetup> resolve,
-            Action<Action> background = null)
+            Action<Action> background = null,
+            ChatHistoryStore history = null,
+            Func<DateTime> now = null)
         {
             _context = context ?? throw new ArgumentNullException(nameof(context));
             _resolve = resolve ?? throw new ArgumentNullException(nameof(resolve));
             _background = background ?? (action => Task.Run(action));
+            _history = history;
+            _now = now ?? (() => DateTime.UtcNow);
             _timer = context.Ui.CreateTimer();
+            _session = ChatSession.Start(_now());
         }
 
         public ChatSession Session => _session;
+
+        /// <summary>지금 작업 폴더의 대화 목록. 최근 순.</summary>
+        public IReadOnlyList<ConversationSummary> Conversations => _conversations;
 
         public bool IsBusy => _run != null;
 
@@ -111,7 +131,81 @@ namespace AIMarkdownPlusPlus.Chat
         public void OnWebReady()
         {
             PostState();
+            PostConversations();
             PostConversation();
+        }
+
+        /// <summary>
+        /// 작업 폴더가 정해지거나 바뀌었다. 진행 중인 요청을 멈추고 그 폴더의 가장 최근 대화를 연다.
+        /// Design Ref: workspace-chat §14.7 기록
+        /// </summary>
+        /// <param name="root">WorkspacePath.Root. 작업 폴더가 없으면 null.</param>
+        public void SetWorkFolder(string root)
+        {
+            string key = ChatHistoryStore.FolderKey(root);
+            if (key == _folderKey) return;
+
+            Abandon();
+            _folderKey = key;
+            _workFolder = string.IsNullOrEmpty(root) ? null : root;
+            _conversations = _history != null ? _history.List(key).ToList() : new List<ConversationSummary>();
+
+            ChatSession latest = null;
+            foreach (ConversationSummary item in _conversations)
+            {
+                latest = _history.Load(key, item.Id);
+                if (latest != null) break;
+            }
+            Show(latest ?? ChatSession.Start(_now()));
+            Logger.Info("Chat: work folder conversations=" + _conversations.Count + ", folderKey=" + key);
+        }
+
+        /// <summary>목록의 대화를 연다. 웹이 보낸 ID이므로 목록에 있는 것만 연다.</summary>
+        public void OpenConversation(string id)
+        {
+            if (id == null || id == _session.Id || _history == null) return;
+            if (!_conversations.Any(item => item.Id == id)) return;
+
+            Abandon();
+            ChatSession session = _history.Load(_folderKey, id);
+            if (session == null)
+            {
+                // 읽지 못하는 파일은 목록에서 뺀다.
+                _conversations.RemoveAll(item => item.Id == id);
+                PostConversations();
+                return;
+            }
+            Show(session);
+        }
+
+        /// <summary>대화를 지운다. 확인을 받는다. 지운 것이 지금 대화면 남은 것 가운데 가장 최근 것을 연다.</summary>
+        public void DeleteConversation(string id)
+        {
+            if (id == null || _history == null) return;
+            bool current = id == _session.Id;
+            if (!current && !_conversations.Any(item => item.Id == id)) return;
+            if (current && _session.Messages.Count == 0) return;
+
+            if (!_context.Dialogs.Confirm("이 대화를 지울까요? 지운 대화는 되돌릴 수 없습니다.")) return;
+
+            if (current) Abandon();
+            _history.Delete(_folderKey, id);
+            _conversations.RemoveAll(item => item.Id == id);
+            Logger.Info("Chat: deleted a conversation, remaining=" + _conversations.Count);
+
+            if (!current)
+            {
+                PostConversations();
+                return;
+            }
+
+            ChatSession next = null;
+            foreach (ConversationSummary item in _conversations)
+            {
+                next = _history.Load(_folderKey, item.Id);
+                if (next != null) break;
+            }
+            Show(next ?? ChatSession.Start(_now()));
         }
 
         public void OnSettingsChanged(PluginSettings settings)
@@ -229,13 +323,12 @@ namespace AIMarkdownPlusPlus.Chat
             return lineEnding == "\n" ? unified : unified.Replace("\n", lineEnding);
         }
 
-        /// <summary>대화를 비운다. 받는 중이던 답은 버린다.</summary>
+        /// <summary>새 대화를 시작한다. 지금 대화는 기록에 남는다. 받는 중이던 답은 멈춘다.</summary>
         public void NewConversation()
         {
             Abandon();
-            _session.Clear();
-            PostConversation();
-            PostState();
+            if (_session.Messages.Count == 0) return;
+            Show(ChatSession.Start(_now()));
         }
 
         public void Shutdown()
@@ -375,6 +468,8 @@ namespace AIMarkdownPlusPlus.Chat
             {
                 answer.Text = result.Text ?? "";
                 answer.Raw = result.Raw;
+                answer.InputTokens = result.InputTokens;
+                answer.OutputTokens = result.OutputTokens;
                 if (!string.IsNullOrEmpty(result.Model)) answer.Model = result.Model;
                 answer.State = result.Stop == StopKind.MaxTokens ? ChatMessageState.MaxTokens
                     : result.Stop == StopKind.Refused ? ChatMessageState.Refused
@@ -418,6 +513,7 @@ namespace AIMarkdownPlusPlus.Chat
 
             run.Cancellation.Dispose();
             RenderFinal(answer);
+            Persist();
 
             if (_context.Web.IsReady)
             {
@@ -445,6 +541,33 @@ namespace AIMarkdownPlusPlus.Chat
             run.Answer.State = ChatMessageState.Cancelled;
             run.Cancellation.Cancel();
             RenderFinal(run.Answer);
+            Persist();
+        }
+
+        /// <summary>대화를 바꿔 보여준다.</summary>
+        private void Show(ChatSession session)
+        {
+            _session = session;
+            foreach (ChatMessage message in session.Messages)
+            {
+                if (message.Role == ChatRole.Assistant) RenderFinal(message);
+            }
+            PostConversations();
+            PostConversation();
+            PostState();
+        }
+
+        /// <summary>지금 대화를 기록에 남기고 목록을 고친다. 질문이 없는 대화는 남기지 않는다.</summary>
+        private void Persist()
+        {
+            if (_history == null || _folderKey == null || _session.Messages.Count == 0) return;
+
+            _session.UpdatedAt = _now();
+            if (!_history.Save(_folderKey, _workFolder, _session)) return;
+
+            _conversations.RemoveAll(item => item.Id == _session.Id);
+            _conversations.Insert(0, new ConversationSummary(_session.Id, _session.Title, _session.UpdatedAt));
+            PostConversations();
         }
 
         /// <summary>끝난 답을 한 번 그려 둔다. 다시 보낼 때(패널을 다시 열 때)도 이것을 쓴다.</summary>
@@ -482,7 +605,25 @@ namespace AIMarkdownPlusPlus.Chat
 
             _context.Web.Post("chat.conversation", new
             {
+                id = _session.Id,
+                title = _session.Title,
                 turns = _session.Messages.Select(Describe).ToArray(),
+            });
+        }
+
+        private void PostConversations()
+        {
+            if (!_context.Web.IsReady) return;
+
+            _context.Web.Post("chat.conversations", new
+            {
+                items = _conversations.Select(item => new
+                {
+                    id = item.Id,
+                    title = item.Title,
+                    updatedAt = item.UpdatedAt.ToString("o", CultureInfo.InvariantCulture),
+                }).ToArray(),
+                currentId = _session.Id,
             });
         }
 

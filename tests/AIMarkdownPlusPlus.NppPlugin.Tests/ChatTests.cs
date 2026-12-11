@@ -138,6 +138,8 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         private readonly Queue<Action> _pending = new Queue<Action>();
         private ProviderSetup _setup;
         private bool _deferred;
+        private DateTime _now = new DateTime(2026, 12, 11, 9, 0, 0, DateTimeKind.Utc);
+        private readonly RecordStore _records;
         private readonly ChatController _chat;
 
         public ChatControllerTests()
@@ -155,11 +157,12 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
 
             var context = new ModuleContext(_host, _editor, _web, new FakePage(), _settings,
                 _clipboard, _dialogs, _ui);
+            _records = new RecordStore(Path.Combine(Temp, "config"), "chats");
             _chat = new ChatController(context, settings => _setup, action =>
             {
                 if (_deferred) _pending.Enqueue(action);
                 else action();
-            });
+            }, new ChatHistoryStore(_records), () => _now);
         }
 
         private void RunPending()
@@ -678,6 +681,194 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             _chat.OpenLink(href);
 
             Assert.Equal(opened, _host.Opened.Contains(href));
+        }
+
+        // ── C10 기록 (module-7) ────────────────────────────────────────────────
+
+        private const string FolderA = @"C:\work\notes";
+        private const string FolderB = @"C:\work\other";
+
+        private void Ask(string question, string answer)
+        {
+            _provider.Answer = (request, sink, cancellation) => new ChatResult
+            {
+                Stop = StopKind.Completed,
+                Text = answer,
+                Raw = new JArray(new JObject { ["type"] = "text", ["text"] = answer }),
+                InputTokens = 10,
+                OutputTokens = 3,
+            };
+            _chat.Send(question);
+            _now = _now.AddMinutes(1);
+        }
+
+        private string FileOf(string folder, string id)
+        {
+            return File.ReadAllText(Path.Combine(Temp, "config", "chats", ChatHistoryStore.FolderKey(folder), id + ".json"));
+        }
+
+        [Fact]
+        public void A_finished_answer_is_saved_under_the_work_folder()
+        {
+            _chat.SetWorkFolder(FolderA);
+            Ask("첫 질문입니다\n둘째 줄", "답 `code`");
+
+            JObject record = JObject.Parse(FileOf(FolderA, _chat.Session.Id));
+            Assert.Equal("첫 질문입니다", (string)record["title"]);
+            Assert.Equal(FolderA, (string)record["workFolder"]);
+            JArray turns = (JArray)record["turns"];
+            Assert.Equal(new[] { "user", "assistant" }, turns.Select(turn => (string)turn["role"]));
+            Assert.Equal("completed", (string)turns[1]["state"]);
+            Assert.Equal("fake-model", (string)turns[1]["model"]);
+            Assert.Equal(10, (int)turns[1]["inputTokens"]);
+            Assert.Equal("text", (string)turns[1]["raw"][0]["type"]);
+
+            JObject list = _web.Last("chat.conversations");
+            Assert.Equal(_chat.Session.Id, (string)list["currentId"]);
+            Assert.Equal("첫 질문입니다", (string)list["items"].Single()["title"]);
+        }
+
+        [Fact]
+        public void An_empty_conversation_is_not_saved()
+        {
+            _chat.SetWorkFolder(FolderA);
+            _chat.NewConversation();
+
+            Assert.Empty(_records.List(ChatHistoryStore.FolderKey(FolderA)));
+        }
+
+        [Fact]
+        public void Each_work_folder_keeps_its_own_conversations()
+        {
+            _chat.SetWorkFolder(FolderA);
+            Ask("A의 질문", "A의 답");
+            string a = _chat.Session.Id;
+
+            _chat.SetWorkFolder(FolderB);
+            Assert.Empty(_chat.Session.Messages);
+            Assert.Empty(_chat.Conversations);
+            Ask("B의 질문", "B의 답");
+
+            _chat.SetWorkFolder(FolderA.ToUpperInvariant());   // 같은 폴더를 다른 대소문자로
+            Assert.Equal(a, _chat.Session.Id);
+            Assert.Equal("A의 질문", _chat.Session.Messages[0].Text);
+
+            // 다시 연 대화도 이어서 묻는다. 앞의 차례가 그대로 공급자에게 간다.
+            Ask("이어서", "네");
+            Assert.Equal(new[] { "A의 질문", "A의 답", "이어서" }, _provider.Requests.Last().Turns.Select(turn => turn.Text));
+            Assert.Equal("text", (string)_provider.Requests.Last().Turns[1].Raw[0]["type"]);
+        }
+
+        [Fact]
+        public void New_conversation_keeps_the_old_one_in_the_list_and_it_opens_again()
+        {
+            _chat.SetWorkFolder(FolderA);
+            Ask("예전 질문", "```sql\nSELECT 1;\n```");
+            string old = _chat.Session.Id;
+
+            _now = _now.AddSeconds(1);
+            _chat.NewConversation();
+            Assert.NotEqual(old, _chat.Session.Id);
+            Ask("새 질문", "새 답");
+
+            Assert.Equal(new[] { "새 질문", "예전 질문" }, _chat.Conversations.Select(item => item.Title));
+
+            _chat.OpenConversation(old);
+            Assert.Equal(old, (string)_web.Last("chat.conversation")["id"]);
+            Assert.Contains("data-code=\"0\"", (string)_web.Last("chat.conversation")["turns"][1]["html"]);
+
+            _chat.UseCode(_chat.Session.Messages[1].Id, 0, "insert");   // 다시 연 답의 코드도 넣을 수 있다
+            Assert.Equal("SELECT 1;", _editor.Inserted.Single().Key);
+        }
+
+        [Theory]
+        [InlineData("../../settings")]
+        [InlineData("C:\\Windows\\win")]
+        [InlineData("20261211-090000-ffff")]   // 모양은 맞지만 목록에 없다
+        public void Only_conversations_in_the_list_are_opened_or_deleted(string id)
+        {
+            _chat.SetWorkFolder(FolderA);
+            Ask("질문", "답");
+            string current = _chat.Session.Id;
+
+            _chat.OpenConversation(id);
+            _chat.DeleteConversation(id);
+
+            Assert.Equal(current, _chat.Session.Id);
+            Assert.DoesNotContain(_dialogs.Confirms, message => message.Contains("지울까요"));
+        }
+
+        [Fact]
+        public void Delete_asks_first_and_then_opens_the_next_conversation()
+        {
+            _chat.SetWorkFolder(FolderA);
+            Ask("하나", "1");
+            string first = _chat.Session.Id;
+            _now = _now.AddSeconds(1);
+            _chat.NewConversation();
+            Ask("둘", "2");
+            string second = _chat.Session.Id;
+
+            _dialogs.ConfirmAnswer = false;
+            _chat.DeleteConversation(second);
+            Assert.Equal(2, _chat.Conversations.Count);
+
+            _dialogs.ConfirmAnswer = true;
+            _chat.DeleteConversation(second);
+            Assert.Equal(first, _chat.Session.Id);
+            Assert.Equal(new[] { first }, _records.List(ChatHistoryStore.FolderKey(FolderA)));
+        }
+
+        [Fact]
+        public void A_broken_file_is_skipped_and_the_next_one_opens()
+        {
+            _chat.SetWorkFolder(FolderA);
+            Ask("멀쩡한 대화", "답");
+            string good = _chat.Session.Id;
+            _records.Write(ChatHistoryStore.FolderKey(FolderA), "29991231-000000-0000", "{ broken");
+            _records.Write(ChatHistoryStore.FolderKey(FolderA), "29991231-000000-0001",
+                "{\"id\":\"29991231-000000-0001\",\"updatedAt\":\"2999-12-31T00:00:00Z\",\"turns\":[{\"role\":\"user\",\"text\":\"짝 없음\"}]}");
+
+            _chat.SetWorkFolder(FolderB);
+            _chat.SetWorkFolder(FolderA);
+
+            Assert.Equal(good, _chat.Session.Id);
+        }
+
+        [Fact]
+        public void Changing_the_work_folder_stops_the_request_and_keeps_it_as_cancelled()
+        {
+            _chat.SetWorkFolder(FolderA);
+            _deferred = true;
+            _chat.Send("긴 질문");
+            string id = _chat.Session.Id;
+
+            _chat.SetWorkFolder(FolderB);
+            RunPending();
+
+            Assert.False(_chat.IsBusy);
+            JObject record = JObject.Parse(FileOf(FolderA, id));
+            Assert.Equal("cancelled", (string)record["turns"][1]["state"]);
+        }
+
+        [Fact]
+        public void The_folder_key_ignores_case_and_has_a_name_for_no_folder()
+        {
+            Assert.Equal(ChatHistoryStore.FolderKey(@"C:\Work\Notes"), ChatHistoryStore.FolderKey(@"c:\work\notes"));
+            Assert.NotEqual(ChatHistoryStore.FolderKey(FolderA), ChatHistoryStore.FolderKey(FolderB));
+            Assert.Matches("^[0-9a-f]{16}$", ChatHistoryStore.FolderKey(FolderA));
+            Assert.Equal("none", ChatHistoryStore.FolderKey(null));
+        }
+
+        [Fact]
+        public void The_record_store_stays_inside_its_folder()
+        {
+            Assert.False(_records.Write("..", "x", "a"));
+            Assert.False(_records.Write("none", "..\\..\\x", "a"));
+            Assert.Null(_records.Read("none", "C:"));
+            Assert.Empty(_records.List("../.."));
+            Assert.True(_records.Write("none", "ok-1", "a"));
+            Assert.Equal("a", _records.Read("none", "ok-1"));
         }
 
         [Fact]

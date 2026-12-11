@@ -91,6 +91,37 @@ body {
   text-decoration: underline;
 }
 
+.link-button:disabled {
+  color: var(--muted);
+  cursor: default;
+  text-decoration: none;
+}
+
+/* 대화 목록: 머리 바로 아래 한 줄 */
+.history {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 10px;
+  align-items: center;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.history[hidden] {
+  display: none;
+}
+
+.history select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+
 .notice {
   display: flex;
   flex: 0 0 auto;
