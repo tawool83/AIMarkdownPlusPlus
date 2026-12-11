@@ -52,6 +52,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         private readonly ComboBox _claudeModel = NewEditableList();
         private readonly TextBox _openAiBaseUrl = new TextBox { Width = 260 };
         private readonly ComboBox _openAiModel = NewEditableList();
+        private readonly TextBox _toolExtensions = new TextBox { Width = 260 };
 
         // 저장된 키는 보여주지 않는다. 새로 입력한 값이 있을 때만 바꾼다. Design Ref: workspace-chat §14.6
         private readonly KeyField _claudeKey = new KeyField(PluginSettings.ClaudeProviderName);
@@ -229,6 +230,9 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             settings.ClaudeModel = _claudeModel.Text.Trim();
             settings.OpenAiBaseUrl = _openAiBaseUrl.Text.Trim();
             settings.OpenAiModel = _openAiModel.Text.Trim();
+            settings.ToolFileExtensions = string.IsNullOrWhiteSpace(_toolExtensions.Text)
+                ? PluginSettings.DefaultToolFileExtensions
+                : _toolExtensions.Text.Trim();
             _claudeKey.ApplyTo(settings);
             _openAiKey.ApplyTo(settings);
         }
@@ -264,6 +268,13 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         internal IReadOnlyList<string> ModelChoices => CurrentModelBox.Items.Cast<string>().ToArray();
 
         internal string ModelText => CurrentModelBox.Text;
+
+        /// <summary>테스트용: AI가 읽을 확장자 입력란.</summary>
+        internal string ToolExtensionsText
+        {
+            get { return _toolExtensions.Text; }
+            set { _toolExtensions.Text = value; }
+        }
 
         internal string CheckStatus => _checkStatus.Text;
 
@@ -405,6 +416,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             _claudeModel.Text = settings.ClaudeModel ?? "";
             _openAiBaseUrl.Text = string.IsNullOrEmpty(settings.OpenAiBaseUrl) ? PluginSettings.DefaultOpenAiBaseUrl : settings.OpenAiBaseUrl;
             _openAiModel.Text = settings.OpenAiModel ?? "";
+            _toolExtensions.Text = string.IsNullOrWhiteSpace(settings.ToolFileExtensions) ? PluginSettings.DefaultToolFileExtensions : settings.ToolFileExtensions;
             _claudeKey.Load(settings);
             _openAiKey.Load(settings);
 
@@ -482,6 +494,9 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             checkRow.Controls.Add(_check);
             checkRow.Controls.Add(_checkStatus);
             AddRow(grid, null, checkRow, _checkRows);
+
+            AddRow(grid, "AI가 읽을 확장자", _toolExtensions);
+            AddRow(grid, null, NewHint("작업 폴더에서 AI가 찾아보고 읽을 파일입니다. 쉼표로 구분합니다.\r\n비우면 기본값(" + PluginSettings.DefaultToolFileExtensions + ")을 씁니다."));
 
             AddRow(grid, null, NewHint(
                 "키는 이 PC의 Windows 계정으로 암호화해 저장하고 다시 보여주지 않습니다. 다른 PC에서는 다시 입력해야 합니다.\r\n" +

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -24,6 +25,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Write("db/tuning.txt", "index tuning\nquery plan\n");
             Write("readme.md", "첫 줄\n장애 대응 절차는 db 폴더에\n");
             Write("image.png", "not a document");
+            Write("db/schema.sql", "-- 장애 테이블\nCREATE TABLE incident (id int);\n");
             Write(".git/notes.md", "장애 숨은 폴더");
             Write("secret.md", "장애 숨김 파일");
             File.SetAttributes(Path.Combine(_root, "secret.md"), FileAttributes.Hidden);
@@ -49,8 +51,9 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         [Fact]
         public void The_definitions_are_strict_schemas()
         {
-            Assert.Equal(new[] { "list_files", "search_text", "read_file" }, WorkspaceTools.Definitions.Select(tool => tool.Name));
-            foreach (ToolDefinition tool in WorkspaceTools.Definitions)
+            Assert.Equal(new[] { "list_files", "search_text", "read_file" }, _tools.Definitions.Select(tool => tool.Name));
+            Assert.All(_tools.Definitions, tool => Assert.Contains("md, markdown, txt, sql", tool.Description));
+            foreach (ToolDefinition tool in _tools.Definitions)
             {
                 Assert.Equal("object", (string)tool.InputSchema["type"]);
                 Assert.False((bool)tool.InputSchema["additionalProperties"]);
@@ -66,18 +69,19 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Contains("db/장애-2026.md", outcome.Content);
             Assert.Contains("db/tuning.txt", outcome.Content);
             Assert.Contains("readme.md", outcome.Content);
+            Assert.Contains("db/schema.sql", outcome.Content);
             Assert.DoesNotContain("image.png", outcome.Content);
             Assert.DoesNotContain(".git", outcome.Content);
             Assert.DoesNotContain("secret.md", outcome.Content);
-            Assert.Equal("문서 3개", outcome.Summary);
+            Assert.Equal("파일 4개", outcome.Summary);
         }
 
         [Fact]
         public void Listing_can_be_narrowed_by_folder_and_pattern()
         {
-            Assert.Equal("문서 2개", Run("list_files", new { path = "db" }).Summary);
-            Assert.Equal("문서 1개", Run("list_files", new { pattern = "*.txt" }).Summary);
-            Assert.Equal("문서 1개", Run("list_files", new { pattern = "장애" }).Summary);
+            Assert.Equal("파일 3개", Run("list_files", new { path = "db" }).Summary);
+            Assert.Equal("파일 1개", Run("list_files", new { pattern = "*.txt" }).Summary);
+            Assert.Equal("파일 1개", Run("list_files", new { pattern = "장애" }).Summary);
         }
 
         [Theory]
@@ -99,14 +103,15 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             ToolOutcome outcome = Run("search_text", new { query = "장애" });
 
             Assert.False(outcome.IsError);
-            Assert.StartsWith("3건, 파일 2개", outcome.Content);
+            Assert.StartsWith("4건, 파일 3개", outcome.Content);
             Assert.Contains("db/장애-2026.md:1: # 장애 기록", outcome.Content);
             Assert.Contains("db/장애-2026.md:3: DB 장애가 났다.", outcome.Content);
             Assert.Contains("readme.md:2:", outcome.Content);
+            Assert.Contains("db/schema.sql:1: -- 장애 테이블", outcome.Content);
             Assert.DoesNotContain("숨은", outcome.Content);
             Assert.DoesNotContain("숨김", outcome.Content);
-            Assert.Equal(new[] { "db/장애-2026.md:1", "db/장애-2026.md:3", "readme.md:2" }, outcome.References.Select(item => item.Label));
-            Assert.Equal("\"장애\" → 3건 (파일 2개)", outcome.Summary);
+            Assert.Equal(new[] { "db/schema.sql:1", "db/장애-2026.md:1", "db/장애-2026.md:3", "readme.md:2" }, outcome.References.Select(item => item.Label));
+            Assert.Equal("\"장애\" → 4건 (파일 3개)", outcome.Summary);
         }
 
         [Fact]
@@ -159,6 +164,23 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.True(Run("read_file", new { path = "nothing.md" }).IsError);
             Assert.True(Run("read_file", new { path = "" }).IsError);
             Assert.False(Run("read_file", new { path = "db\\tuning.txt" }).IsError);
+            Assert.Contains("CREATE TABLE incident", Run("read_file", new { path = "db/schema.sql" }).Content);
+        }
+
+        [Fact]
+        public void The_readable_extensions_follow_the_setting()
+        {
+            WorkspacePath workspace;
+            string reason;
+            Assert.True(WorkspacePath.TryCreate(_root, out workspace, out reason));
+            var tools = new WorkspaceTools(workspace, ToolFileTypes.Parse("txt, png"));
+
+            Assert.Equal("파일 2개", tools.Run("list_files", new JObject(), CancellationToken.None).Summary);
+            ToolOutcome refused = tools.Run("read_file", JObject.FromObject(new { path = "readme.md" }), CancellationToken.None);
+            Assert.True(refused.IsError);
+            Assert.Contains("(txt, png)", refused.Content);
+            Assert.StartsWith("0건", tools.Run("search_text", JObject.FromObject(new { query = "장애" }), CancellationToken.None).Content);
+            Assert.Contains("txt, png", tools.Definitions[0].Description);
         }
 
         [Fact]
@@ -205,9 +227,58 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         }
     }
 
+    /// <summary>Design Ref: workspace-chat §15.1 - 도구가 읽을 확장자 설정.</summary>
+    public class ToolFileTypesTests
+    {
+        [Fact]
+        public void Extensions_are_cleaned_up_in_order()
+        {
+            Assert.Equal(new[] { "sql", "md", "c++" }, ToolFileTypes.Parse(" .SQL, *.md; md  c++ bad/ext ..\\x a.b").Extensions);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        [InlineData(" , ; ")]
+        [InlineData("../.., \\\\server")]
+        public void Nothing_usable_means_the_default(string text)
+        {
+            Assert.Equal(new[] { "md", "markdown", "txt", "sql" }, ToolFileTypes.Parse(text).Extensions);
+        }
+
+        [Fact]
+        public void Matching_uses_only_the_last_extension()
+        {
+            ToolFileTypes types = ToolFileTypes.Parse("sql");
+            Assert.True(types.Includes(@"C:\a\B.SQL"));
+            Assert.False(types.Includes("b.sql.bak"));
+            Assert.False(types.Includes("sql"));
+            Assert.False(types.Includes(null));
+        }
+
+        [Fact]
+        public void The_settings_default_matches_the_core_default()
+        {
+            Assert.Equal(ToolFileTypes.Default, AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings.DefaultToolFileExtensions);
+            Assert.Equal(ToolFileTypes.Default, new AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings().ToolFileExtensions);
+
+            var blank = new AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings { ToolFileExtensions = "  " };
+            blank.Normalize();
+            Assert.Equal(ToolFileTypes.Default, blank.ToolFileExtensions);
+        }
+    }
+
     /// <summary>Design Ref: workspace-chat §15.2 - 공급자 요청의 도구 모양.</summary>
     public class ToolRequestTests
     {
+        private static IReadOnlyList<ToolDefinition> DefaultDefinitions()
+        {
+            WorkspacePath workspace;
+            string reason;
+            Assert.True(WorkspacePath.TryCreate(Path.GetTempPath(), out workspace, out reason));
+            return new WorkspaceTools(workspace).Definitions;
+        }
+
         private static ChatRequest ToolRequest()
         {
             var call = JArray.Parse(
@@ -216,7 +287,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             {
                 Model = "claude-opus-5-5",
                 MaxTokens = 1000,
-                Tools = WorkspaceTools.Definitions,
+                Tools = DefaultDefinitions(),
                 Turns = new[]
                 {
                     new ChatTurn(ChatRole.User, "장애 메모 찾아줘"),

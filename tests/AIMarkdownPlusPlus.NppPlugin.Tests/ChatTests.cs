@@ -1109,6 +1109,20 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         }
 
         [Fact]
+        public void The_tools_read_the_extensions_from_the_settings()
+        {
+            _setup.SupportsTools = true;
+            _settings.Update(settings => settings.ToolFileExtensions = "sql, txt");
+            _chat.SetWorkFolder(MakeNotes());
+
+            _chat.Send("질문");
+
+            ChatRequest request = _provider.Requests.Single();
+            Assert.Contains("(sql, txt)", request.System);
+            Assert.Contains("sql, txt", request.Tools[0].Description);
+        }
+
+        [Fact]
         public void A_reference_opens_the_file_at_its_line()
         {
             _setup.SupportsTools = true;
@@ -1259,6 +1273,27 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
 
             Assert.False(SecretProtector.TryUnprotect(cipher, out plain));
             Assert.Null(plain);
+        }
+
+        [Fact]
+        public void The_dialog_edits_the_extensions_the_AI_may_read()
+        {
+            var settings = new PluginSettings();
+            using (var dialog = new SettingsDialog(settings))
+            {
+                Assert.Equal("md, markdown, txt, sql", dialog.ToolExtensionsText);
+                dialog.ToolExtensionsText = " md, sql, csv ";
+                dialog.ApplyTo(settings);
+            }
+            Assert.Equal("md, sql, csv", settings.ToolFileExtensions);
+
+            using (var dialog = new SettingsDialog(settings))
+            {
+                Assert.Equal("md, sql, csv", dialog.ToolExtensionsText);
+                dialog.ToolExtensionsText = "";
+                dialog.ApplyTo(settings);
+            }
+            Assert.Equal(PluginSettings.DefaultToolFileExtensions, settings.ToolFileExtensions);
         }
 
         [Fact]

@@ -1400,7 +1400,7 @@ module-5가 가장 크다. 끝나면 실제 키로 사람이 한 번 확인한 �
 
 | 항목 | 정한 값 | 비고 |
 |------|---------|------|
-| 읽고 고칠 수 있는 파일 | 문서(md, markdown, txt)만. `WorkspaceScanner.IsDocument`와 같은 기준 | 넓히는 것은 써 본 뒤 |
+| 읽고 고칠 수 있는 파일 | 설정 `ToolFileExtensions`(AI 탭 "AI가 읽을 확장자")의 확장자만. 기본 md, markdown, txt, sql. `ToolFileTypes`가 정리한다(글자·숫자·`_-+` 16자 이하, 50개까지, 쓸 값이 없으면 기본값). 작업 폴더의 문서 수(`WorkspaceScanner`)는 그대로 md, markdown, txt | 사용자 요청(0.16) |
 | 도구 호출 상한 | 질문 하나에 25번, 도구 결과 합계 30만 자 | 넘으면 그 호출에 오류 결과("상한")를 주고, 그 뒤에도 부르면 루프를 멈춘다. "계속할까요?"는 module-13 |
 | 비교 화면의 위치 | 패널 안에 파일별 요약, [자세히]는 Notepad++ 탭 | module-12에서 다시 본다 |
 | 되돌리기 보관 | module-13에서 정한다 | |
@@ -1470,3 +1470,4 @@ ToolResult     { ToolUseId, Content, IsError }               ChatTurn.ToolResult
 | 0.13 | 2026-12-11 | module-9 구현 반영: OpenAI 호환의 끝 판정·생각·오류 읽기, 로컬 주소는 고지 없음, [연결 확인]은 `IAiConnectionProbe`로, 모델 목록은 다시 시도 없음, module-9 결과 | tawool83 |
 | 0.14 | 2026-12-11 | module-10: C 단계 마무리(남은 수동 확인, E로 넘길 것), §1.1의 C 깊이를 "상세"로 | tawool83 |
 | 0.15 | 2026-12-11 | §15 E 단계 상세 설계 추가: 정한 값(문서만, 25번/30만 자), 공급자 계약의 도구, 읽기 도구 셋, 도구 루프, Claude 먼저(module-14는 마지막) | tawool83 |
+| 0.16 | 2026-12-11 | 도구가 읽을 확장자를 설정으로(`ToolFileExtensions`, 기본에 sql 추가). 도구 설명과 시스템 프롬프트에 목록을 넣는다 | tawool83 |

@@ -20,13 +20,14 @@ namespace AIMarkdownPlusPlus.Chat
 
         /// <summary>
         /// 작업 폴더의 도구를 쓸 때 시스템 프롬프트 뒤에 붙인다. 폴더 이름만 넣고 경로는 넣지 않는다.
-        /// 한 폴더의 대화 안에서는 바뀌지 않으므로 캐시가 유지된다. Design Ref: workspace-chat §15.4
+        /// 폴더와 확장자 설정이 그대로면 바뀌지 않으므로 캐시가 유지된다. Design Ref: workspace-chat §15.4
         /// </summary>
-        public static string WorkspacePrompt(string folderName)
+        /// <param name="fileTypes">읽을 확장자 목록("md, markdown, txt, sql").</param>
+        public static string WorkspacePrompt(string folderName, string fileTypes)
         {
             return SystemPrompt + "\n\n" +
-                   "The user has chosen a work folder named \"" + folderName + "\". You can look through its documents " +
-                   "(md, markdown, txt) with the list_files, search_text and read_file tools. Paths are relative to the work folder. " +
+                   "The user has chosen a work folder named \"" + folderName + "\". You can look through its files " +
+                   "(" + fileTypes + ") with the list_files, search_text and read_file tools. Paths are relative to the work folder. " +
                    "When the question is about the user's notes or documents, search before answering instead of guessing; " +
                    "start narrow and read only the parts you need. You cannot change files.\n\n" +
                    "When your answer relies on a document, cite it as path:line (for example notes/db.md:42) so the user can open it.\n\n" +

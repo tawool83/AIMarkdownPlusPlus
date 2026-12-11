@@ -56,7 +56,7 @@ namespace AIMarkdownPlusPlus.Core.Tasks
     /// <summary>
     /// 작업 폴더를 읽는 도구: list_files, search_text, read_file. Design Ref: workspace-chat §15.3
     ///
-    /// 모든 경로는 WorkspacePath.TryResolve를 거친다. 다루는 파일은 문서(md, markdown, txt)뿐이고,
+    /// 모든 경로는 WorkspacePath.TryResolve를 거친다. 다루는 파일은 설정한 확장자(ToolFileTypes)뿐이고,
     /// 점 폴더, 숨김·시스템 항목, 링크는 WorkspaceScanner와 같이 건너뛴다. 쓰는 도구는 없다.
     /// 시간이 걸리므로 UI 스레드가 아닌 곳에서 부른다. 예외를 내지 않고 오류 결과를 돌려준다(취소만 예외).
     /// </summary>
@@ -82,18 +82,26 @@ namespace AIMarkdownPlusPlus.Core.Tasks
         private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(500);
 
         private readonly WorkspacePath _workspace;
+        private readonly ToolFileTypes _types;
 
-        public WorkspaceTools(WorkspacePath workspace)
+        /// <param name="types">읽을 확장자. null이면 ToolFileTypes.DefaultTypes.</param>
+        public WorkspaceTools(WorkspacePath workspace, ToolFileTypes types = null)
         {
             _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
+            _types = types ?? ToolFileTypes.DefaultTypes;
+            Definitions = BuildDefinitions(_types);
         }
 
-        /// <summary>모델에게 알려 줄 도구 정의. strict에 맞게 additionalProperties: false로 쓴다.</summary>
-        public static IReadOnlyList<ToolDefinition> Definitions { get; } = new[]
+        /// <summary>모델에게 알려 줄 도구 정의. strict에 맞게 additionalProperties: false로 쓴다. 설명에 읽을 확장자가 들어간다.</summary>
+        public IReadOnlyList<ToolDefinition> Definitions { get; }
+
+        public ToolFileTypes Types => _types;
+
+        private static IReadOnlyList<ToolDefinition> BuildDefinitions(ToolFileTypes types) => new[]
         {
             new ToolDefinition(
                 ListFiles,
-                "작업 폴더의 문서(md, markdown, txt) 목록을 크기와 수정 날짜와 함께 돌려준다. " +
+                "작업 폴더의 파일(" + types.Describe + ") 목록을 크기와 수정 날짜와 함께 돌려준다. " +
                 "어떤 문서가 있는지 모를 때 먼저 쓴다. 최대 " + MaxListed + "개.",
                 Schema(
                     new JObject
@@ -103,7 +111,7 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                     })),
             new ToolDefinition(
                 SearchText,
-                "작업 폴더의 문서에서 글자나 정규식을 찾아 '경로:줄: 내용' 꼴로 돌려준다. 최대 " + MaxMatches + "건. " +
+                "작업 폴더의 파일(" + types.Describe + ")에서 글자나 정규식을 찾아 '경로:줄: 내용' 꼴로 돌려준다. 최대 " + MaxMatches + "건. " +
                 "찾은 뒤 앞뒤 내용이 필요하면 read_file로 그 줄 근처를 읽는다.",
                 Schema(
                     new JObject
@@ -116,7 +124,7 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                     "query")),
             new ToolDefinition(
                 ReadFile,
-                "문서 하나를 줄 번호와 함께 읽는다. 한 번에 최대 " + MaxReadLines + "줄. " +
+                "파일(" + types.Describe + ") 하나를 줄 번호와 함께 읽는다. 한 번에 최대 " + MaxReadLines + "줄. " +
                 "더 남았으면 결과 끝에 다음에 읽을 start_line을 알려 준다.",
                 Schema(
                     new JObject
@@ -168,7 +176,7 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                 .ToList();
 
             var text = new StringBuilder();
-            text.Append("문서 ").Append(files.Count).Append("개");
+            text.Append("파일 ").Append(files.Count).Append("개");
             if (files.Count > MaxListed) text.Append(" (앞의 ").Append(MaxListed).Append("개만 보인다. path나 pattern으로 좁혀라)");
             if (truncated) text.Append(" (폴더가 커서 다 세지 못했다)");
             text.Append('\n');
@@ -178,7 +186,7 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                     .Append(file.LastWriteUtc.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).Append(")\n");
             }
 
-            return new ToolOutcome(text.ToString(), false, "문서 " + files.Count + "개");
+            return new ToolOutcome(text.ToString(), false, "파일 " + files.Count + "개");
         }
 
         // ── search_text ──────────────────────────────────────────────────────
@@ -373,7 +381,7 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             return true;
         }
 
-        /// <summary>문서 파일 인자. quiet이면 파일이 아닐 때 문구를 만들지 않는다(search_text가 폴더인지 먼저 본다).</summary>
+        /// <summary>읽을 파일 인자. quiet이면 파일이 아닐 때 문구를 만들지 않는다(search_text가 폴더인지 먼저 본다).</summary>
         private bool TryDocument(string path, out string full, out string problem, bool quiet)
         {
             full = null;
@@ -396,9 +404,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                 if (!quiet) problem = "파일이 없습니다: " + trimmed + ". list_files나 search_text로 경로를 확인하세요.";
                 return false;
             }
-            if (!WorkspaceScanner.IsDocument(resolved))
+            if (!_types.Includes(resolved))
             {
-                if (!quiet) problem = "문서(md, markdown, txt)만 읽을 수 있습니다: " + trimmed;
+                if (!quiet) problem = "이 확장자의 파일만 읽을 수 있습니다(" + _types.Describe + "): " + trimmed + ". 다른 확장자는 사용자가 설정에서 더할 수 있습니다.";
                 return false;
             }
             if ((File.GetAttributes(resolved) & Excluded) != 0)
@@ -455,7 +463,7 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                     }
 
                     walked++;
-                    if (!WorkspaceScanner.IsDocument(entry.Name)) continue;
+                    if (!_types.Includes(entry.Name)) continue;
                     found.Add(new FoundFile(full, _workspace.ToRelative(full), entry.Size, entry.LastWriteUtc));
                 }
             }

@@ -89,6 +89,15 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         public string OpenAiModel { get; set; } = "";
 
         /// <summary>
+        /// 채팅의 도구가 작업 폴더에서 읽을 파일 확장자. 쉼표로 구분한다. 비우면 기본값(md, markdown, txt, sql).
+        /// 미리보기할 확장자(FileExtensions)와는 따로다. Design Ref: workspace-chat §15.1
+        /// </summary>
+        public string ToolFileExtensions { get; set; } = DefaultToolFileExtensions;
+
+        /// <summary>Core의 ToolFileTypes.Default와 같다(Infrastructure는 Core를 쓰지 않으므로 따로 둔다. 테스트가 맞춰 본다).</summary>
+        public const string DefaultToolFileExtensions = "md, markdown, txt, sql";
+
+        /// <summary>
         /// 공급자 이름 → DPAPI로 암호화한 API 키(base64). 평문 키는 어디에도 저장하지 않는다.
         /// 값은 SecretProtector로만 만들고 푼다.
         /// </summary>
@@ -110,6 +119,9 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             ClaudeModel = (ClaudeModel ?? "").Trim();
             OpenAiBaseUrl = (OpenAiBaseUrl ?? "").Trim();
             OpenAiModel = (OpenAiModel ?? "").Trim();
+            ToolFileExtensions = string.IsNullOrWhiteSpace(ToolFileExtensions)
+                ? DefaultToolFileExtensions
+                : ToolFileExtensions.Trim();
             if (ProtectedKeys == null) ProtectedKeys = new Dictionary<string, string>();
             if (AiNoticeAccepted == null) AiNoticeAccepted = new List<string>();
 
