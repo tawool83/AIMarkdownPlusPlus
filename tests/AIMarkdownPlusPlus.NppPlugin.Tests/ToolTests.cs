@@ -51,8 +51,10 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         [Fact]
         public void The_definitions_are_strict_schemas()
         {
-            Assert.Equal(new[] { "list_files", "search_text", "read_file" }, _tools.Definitions.Select(tool => tool.Name));
-            Assert.All(_tools.Definitions, tool => Assert.Contains("md, markdown, txt, sql", tool.Description));
+            Assert.Equal(new[] { "list_files", "search_text", "read_file", "propose_changes" }, _tools.Definitions.Select(tool => tool.Name));
+            Assert.All(_tools.Definitions.Take(3), tool => Assert.Contains("md, markdown, txt, sql", tool.Description));
+            JObject edit = (JObject)_tools.Definitions[3].InputSchema["properties"]["files"]["items"]["properties"]["edits"]["items"];
+            Assert.False((bool)edit["additionalProperties"]);   // strict는 안쪽 객체에도 필요하다
             foreach (ToolDefinition tool in _tools.Definitions)
             {
                 Assert.Equal("object", (string)tool.InputSchema["type"]);
@@ -342,7 +344,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             JObject body = ClaudeProvider.BuildBody(ToolRequest());
 
             JArray tools = (JArray)body["tools"];
-            Assert.Equal(3, tools.Count);
+            Assert.Equal(4, tools.Count);
             Assert.True((bool)tools[0]["strict"]);
             Assert.NotNull(tools[0]["input_schema"]);
             Assert.Null(body["tool_choice"]);
@@ -382,6 +384,231 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Null(body["tools"]);
             Assert.Equal(new[] { "user", "assistant", "user" }, body["messages"].Select(message => (string)message["role"]));
             Assert.Equal("찾아볼게요\n\n1건 있습니다", (string)body["messages"][1]["content"]);
+        }
+    }
+}
+
+namespace AIMarkdownPlusPlus.NppPlugin.Tests
+{
+    /// <summary>Design Ref: workspace-chat §15.6 - 찾아 바꾸기, 비교, 인코딩.</summary>
+    public class ChangeEngineTests
+    {
+        private static DecodedText Text(string text) => new DecodedText(text, TextEncodingKind.Utf8);
+
+        private static string Apply(string text, params string[] pairs)
+        {
+            var edits = Enumerable.Range(0, pairs.Length / 2).Select(i => new TextEdit(pairs[2 * i], pairs[2 * i + 1])).ToArray();
+            string result, problem;
+            Assert.True(TextEditor.TryApply(Text(text), edits, out result, out problem), problem);
+            return result;
+        }
+
+        private static string Problem(string text, string find, string replace)
+        {
+            string result, problem;
+            Assert.False(TextEditor.TryApply(Text(text), new[] { new TextEdit(find, replace) }, out result, out problem));
+            return problem;
+        }
+
+        [Fact]
+        public void Edits_apply_in_order_and_keep_the_file_line_ending()
+        {
+            Assert.Equal("# A\r\n\r\nnew 1\r\nnew 2\r\nend\r\n", Apply("# A\r\n\r\nold\r\nend\r\n", "old", "new 1\nnew 2"));
+            Assert.Equal("c", Apply("a", "a", "b", "b", "c"));
+            Assert.Equal("x\ny\n", Apply("x\nold\ny\n", "old\n", ""));
+        }
+
+        [Fact]
+        public void A_find_must_match_exactly_once()
+        {
+            Assert.Contains("없다", Problem("abc", "zzz", "y"));
+            Assert.Contains("2군데", Problem("a a", "a", "b"));
+            Assert.Contains("비어", Problem("abc", "", "b"));
+            Assert.Contains("같다", Problem("abc", "a", "a"));
+        }
+
+        [Fact]
+        public void Line_endings_are_detected()
+        {
+            Assert.Equal("\r\n", Text("a\r\nb\r\n").LineEnding);
+            Assert.Equal("\n", Text("a\nb\n").LineEnding);
+            Assert.Equal("\r\n", Text("one line").LineEnding);
+        }
+
+        [Fact]
+        public void The_diff_shows_changed_lines_with_context()
+        {
+            string before = string.Join("\n", Enumerable.Range(1, 20).Select(i => "line " + i)) + "\n";
+            string after = before.Replace("line 3\n", "line three\n").Replace("line 18\n", "");
+
+            LineDiff.Result diff = LineDiff.Unified("a.md", before, after);
+
+            Assert.Equal(1, diff.Added);
+            Assert.Equal(2, diff.Removed);
+            Assert.StartsWith("--- a/a.md\n+++ b/a.md\n@@ -1,6 +1,6 @@\n line 1\n line 2\n-line 3\n+line three\n line 4\n", diff.Text);
+            Assert.Contains("@@ -15,6 +15,5 @@\n line 15\n line 16\n line 17\n-line 18\n line 19\n line 20\n", diff.Text);
+        }
+
+        [Fact]
+        public void The_diff_handles_empty_sides_and_no_change()
+        {
+            Assert.Contains("@@ -0,0 +1,2 @@\n+a\n+b\n", LineDiff.Unified("n.md", "", "a\nb\n").Text);
+            Assert.Contains("@@ -1,1 +0,0 @@\n-a\n", LineDiff.Unified("n.md", "a\n", "").Text);
+            Assert.Contains("줄 내용은 같다", LineDiff.Unified("n.md", "a\r\n", "a\n").Text);
+        }
+
+        [Fact]
+        public void A_large_rewrite_still_produces_a_diff()
+        {
+            string before = string.Join("\n", Enumerable.Range(1, 3000).Select(i => "a" + i));
+            string after = string.Join("\n", Enumerable.Range(1, 3000).Select(i => "b" + i));
+
+            LineDiff.Result diff = LineDiff.Unified("big.md", before, after);
+
+            Assert.Equal(3000, diff.Added);
+            Assert.Equal(3000, diff.Removed);
+        }
+
+        [Theory]
+        [InlineData(TextEncodingKind.Utf8)]
+        [InlineData(TextEncodingKind.Utf8Bom)]
+        [InlineData(TextEncodingKind.Utf16Le)]
+        [InlineData(TextEncodingKind.Utf16Be)]
+        [InlineData(TextEncodingKind.Ansi)]
+        public void Encoding_round_trips(TextEncodingKind kind)
+        {
+            byte[] bytes = TextFiles.Encode("한글 abc\r\n", kind);
+            DecodedText decoded = TextFiles.DecodeDetailed(bytes);
+
+            Assert.Equal("한글 abc\r\n", decoded.Text);
+            Assert.Equal(kind, decoded.Encoding);
+        }
+
+        [Fact]
+        public void Ansi_refuses_characters_it_cannot_hold()
+        {
+            Assert.Null(TextFiles.Encode("emoji \U0001F600", TextEncodingKind.Ansi));
+        }
+    }
+
+    /// <summary>Design Ref: workspace-chat §15.6 - 변경안을 만들고 적용한다.</summary>
+    public sealed class ProposalTests : TempFolderTests
+    {
+        private readonly string _root;
+        private readonly WorkspaceTools _tools;
+        private readonly BackupStore _backups;
+
+        public ProposalTests()
+        {
+            _root = MakeFolder("notes");
+            File.WriteAllBytes(Path.Combine(_root, "a.md"), new UTF8Encoding(true).GetPreamble().Concat(Encoding.UTF8.GetBytes("# 제목\r\n\r\n본문 old\r\n")).ToArray());
+            File.WriteAllText(Path.Combine(_root, "b.sql"), "select 1;\n", new UTF8Encoding(false));
+            WorkspacePath workspace;
+            string reason;
+            Assert.True(WorkspacePath.TryCreate(_root, out workspace, out reason));
+            _tools = new WorkspaceTools(workspace);
+            _backups = new BackupStore(MakeFolder("backups"));
+        }
+
+        private ToolOutcome Propose(object files)
+        {
+            return _tools.Run("propose_changes", JObject.FromObject(new { summary = "제목 정리", files }), CancellationToken.None);
+        }
+
+        [Fact]
+        public void A_proposal_is_checked_and_shown_but_nothing_is_written()
+        {
+            byte[] before = File.ReadAllBytes(Path.Combine(_root, "a.md"));
+
+            ToolOutcome outcome = Propose(new[]
+            {
+                new { path = "a.md", edits = new[] { new { find = "본문 old", replace = "본문 new" } } },
+                new { path = "b.sql", edits = new[] { new { find = "select 1;", replace = "select 2;" } } },
+            });
+
+            Assert.False(outcome.IsError, outcome.Content);
+            Assert.Contains("아직 적용되지 않았다", outcome.Content);
+            ChangeProposal proposal = outcome.Proposal;
+            Assert.Equal("제목 정리", proposal.Summary);
+            Assert.Equal(new[] { "a.md", "b.sql" }, proposal.Files.Select(file => file.Path));
+            Assert.Equal(TextFiles.Hash(before), proposal.Files[0].OriginalHash);
+            Assert.Contains("-본문 old\n+본문 new", proposal.Files[0].Diff);
+            Assert.All(proposal.Files, file => Assert.Equal(ChangeState.Pending, file.State));
+            Assert.Equal(before, File.ReadAllBytes(Path.Combine(_root, "a.md")));
+            Assert.Contains("propose_changes", _tools.Definitions.Select(tool => tool.Name));
+        }
+
+        [Fact]
+        public void A_proposal_with_any_problem_shows_nothing()
+        {
+            ToolOutcome outcome = Propose(new object[]
+            {
+                new { path = "a.md", edits = new[] { new { find = "본문 old", replace = "x" } } },
+                new { path = "b.sql", edits = new[] { new { find = "없는 글", replace = "x" } } },
+                new { path = "..\\out.md", edits = new[] { new { find = "a", replace = "b" } } },
+                new { path = "a.md", edits = new[] { new { find = "제목", replace = "x" } } },
+            });
+
+            Assert.True(outcome.IsError);
+            Assert.Null(outcome.Proposal);
+            Assert.Contains("b.sql edits[0]", outcome.Content);
+            Assert.Contains("작업 폴더 밖", outcome.Content);
+            Assert.Contains("두 번", outcome.Content);
+        }
+
+        [Fact]
+        public void Too_many_files_is_an_error()
+        {
+            var files = Enumerable.Range(0, WorkspaceTools.MaxProposalFiles + 1)
+                .Select(i => new { path = "a.md", edits = new[] { new { find = "a", replace = "b" } } }).ToArray();
+            Assert.True(Propose(files).IsError);
+        }
+
+        [Fact]
+        public void Applying_keeps_the_encoding_and_line_endings_and_backs_up_the_original()
+        {
+            string path = Path.Combine(_root, "a.md");
+            byte[] original = File.ReadAllBytes(path);
+            ChangeProposal proposal = Propose(new[] { new { path = "a.md", edits = new[] { new { find = "본문 old", replace = "본문 new\n둘째 줄" } } } }).Proposal;
+
+            string full;
+            Assert.True(_tools.ApplyChange(proposal.Id, 0, proposal.Files[0], _backups, out full));
+
+            Assert.Equal(path, full);
+            byte[] written = File.ReadAllBytes(path);
+            Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, written.Take(3));
+            Assert.Equal("# 제목\r\n\r\n본문 new\r\n둘째 줄\r\n", Encoding.UTF8.GetString(written, 3, written.Length - 3));
+            Assert.Equal(ChangeState.Applied, proposal.Files[0].State);
+            Assert.Equal(original, File.ReadAllBytes(proposal.Files[0].BackupFile));
+            Assert.Empty(Directory.GetFiles(_root, "*.tmp", SearchOption.AllDirectories));
+        }
+
+        [Fact]
+        public void A_file_changed_after_the_proposal_is_not_written()
+        {
+            string path = Path.Combine(_root, "b.sql");
+            ChangeProposal proposal = Propose(new[] { new { path = "b.sql", edits = new[] { new { find = "select 1;", replace = "select 2;" } } } }).Proposal;
+            File.WriteAllText(path, "select 1; -- 사용자가 고침\n");
+
+            string full;
+            Assert.False(_tools.ApplyChange(proposal.Id, 0, proposal.Files[0], _backups, out full));
+
+            Assert.Equal(ChangeState.Failed, proposal.Files[0].State);
+            Assert.Contains("바뀌어", proposal.Files[0].Message);
+            Assert.Equal("select 1; -- 사용자가 고침\n", File.ReadAllText(path));
+        }
+
+        [Fact]
+        public void A_read_only_file_is_reported_not_thrown()
+        {
+            string path = Path.Combine(_root, "b.sql");
+            ChangeProposal proposal = Propose(new[] { new { path = "b.sql", edits = new[] { new { find = "select 1;", replace = "select 2;" } } } }).Proposal;
+            File.SetAttributes(path, FileAttributes.ReadOnly);
+
+            string full;
+            Assert.False(_tools.ApplyChange(proposal.Id, 0, proposal.Files[0], _backups, out full));
+            Assert.Equal(ChangeState.Failed, proposal.Files[0].State);
+            Assert.Equal("select 1;\n", File.ReadAllText(path));
         }
     }
 }

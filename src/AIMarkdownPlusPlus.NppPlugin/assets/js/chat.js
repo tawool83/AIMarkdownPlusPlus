@@ -214,6 +214,77 @@ function renderTools(turnId) {
   return box;
 }
 
+const CHANGE_STATES = { pending: '', applied: '적용함', rejected: '거절함', failed: '적용 못 함' };
+
+/** 비교 글 한 줄에 색을 입힌다. 글은 textContent로만 넣는다. */
+function diffLine(line) {
+  const kind = line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : 'same';
+  return element('span', 'diff-' + kind, line + '\n');
+}
+
+function proposalButton(text, action, callIndex, fileIndex) {
+  const control = element('button', 'proposal-button', text);
+  control.type = 'button';
+  control.dataset.proposalAction = action;
+  control.dataset.index = String(callIndex);
+  control.dataset.file = String(fileIndex);
+  return control;
+}
+
+/**
+ * 답이 낸 변경안. 파일마다 [적용] [거절] [비교]와 접힌 미리 보기. 쓰는 것은 호스트가 버튼을 받은 뒤에만 한다.
+ * Design Ref: workspace-chat §15.6
+ */
+function renderProposals(turnId) {
+  const calls = toolsByTurn.get(turnId) || [];
+  const box = element('div', 'proposals');
+  calls.forEach((call, callIndex) => {
+    if (!call || !call.proposal) return;
+    const proposal = call.proposal;
+    const open = proposal.files.some((file) => file.state === 'pending' || file.state === 'failed');
+    const card = element('div', 'proposal');
+
+    const head = element('div', 'proposal-head');
+    head.append(element('span', 'proposal-title', '📝 변경안 · 파일 ' + proposal.files.length + '개'));
+    if (open) {
+      head.append(proposalButton('모두 적용', 'apply', callIndex, -1));
+      head.append(proposalButton('모두 거절', 'reject', callIndex, -1));
+    }
+    head.append(proposalButton('비교', 'diff', callIndex, -1));
+    card.append(head);
+    if (proposal.summary) card.append(element('div', 'proposal-summary', proposal.summary));
+
+    const list = element('ul', 'proposal-files');
+    proposal.files.forEach((file, fileIndex) => {
+      const item = element('li', 'proposal-file');
+      item.dataset.state = file.state;
+      const row = element('div', 'proposal-row');
+      row.append(element('span', 'proposal-path', file.path));
+      row.append(element('span', 'proposal-count', '+' + file.added + ' −' + file.removed));
+      if (CHANGE_STATES[file.state]) row.append(element('span', 'proposal-state', CHANGE_STATES[file.state]));
+      if (file.state === 'pending' || file.state === 'failed') {
+        row.append(proposalButton(file.state === 'failed' ? '다시 적용' : '적용', 'apply', callIndex, fileIndex));
+        row.append(proposalButton('거절', 'reject', callIndex, fileIndex));
+      }
+      row.append(proposalButton('비교', 'diff', callIndex, fileIndex));
+      item.append(row);
+      if (file.state === 'failed' && file.message) item.append(element('div', 'proposal-message', file.message));
+
+      const preview = element('details', 'proposal-preview');
+      preview.append(element('summary', null, '미리 보기'));
+      const pre = element('pre', 'diff');
+      for (const line of (file.preview || '').split('\n')) pre.append(diffLine(line));
+      if (file.truncated) pre.append(element('span', 'diff-more', '… 나머지는 [비교]로 봅니다.\n'));
+      preview.append(pre);
+      item.append(preview);
+      list.append(item);
+    });
+    card.append(list);
+    box.append(card);
+  });
+  return box.children.length > 0 ? box : null;
+}
+
 /** 말풍선 하나를 그린다. 질문은 글자 그대로, 답은 호스트가 그린 HTML(원시 HTML은 꺼져 있다)로 보여준다. */
 function renderTurn(node, turn, thinking, isLast) {
   node.className = 'turn ' + (turn.role === 'user' ? 'user' : 'assistant');
@@ -225,6 +296,11 @@ function renderTurn(node, turn, thinking, isLast) {
     if (turn.text) node.append(element('div', 'turn-text', turn.text));
     // 붙인 내용은 보이지 않고 이름과 줄 수만 보인다.
     for (const attachment of turn.attachments || []) {
+      if (attachment.kind === 'changes') {
+        // 변경안을 적용·거절한 결과를 이 질문과 함께 AI에게 알렸다.
+        node.append(element('div', 'turn-attachment', '🔁 변경안 결과를 함께 보냄'));
+        continue;
+      }
       const label = (attachment.kind === 'selection' ? '선택 영역 · ' : '') + attachment.name + ' (' + attachment.lines + '줄)';
       node.append(element('div', 'turn-attachment', '📎 ' + label));
     }
@@ -236,6 +312,10 @@ function renderTurn(node, turn, thinking, isLast) {
     const body = element('div', 'turn-text markdown');
     renderAnswer(body, turn);
     node.append(body);
+  }
+  if (turn.role !== 'user') {
+    const proposals = renderProposals(turn.id);
+    if (proposals) node.append(proposals);
   }
 
   const status = statusOf(turn, thinking);
@@ -341,6 +421,8 @@ function report() {
     attachments: turns.querySelectorAll('.turn-attachment').length,
     tools: last ? last.querySelectorAll('.tool-call').length : 0,
     toolRefs: last ? last.querySelectorAll('.tool-ref').length : 0,
+    proposalFiles: last ? last.querySelectorAll('.proposal-file').length : 0,
+    appliedFiles: last ? last.querySelectorAll('.proposal-file[data-state="applied"]').length : 0,
     lastState: last ? last.dataset.state : null,
     lastChars: lastText ? lastText.textContent.length : 0,
     lastCodeBlocks: lastAnswer ? Number(lastAnswer.dataset.codeBlocks || 0) : 0,
@@ -441,6 +523,16 @@ on('chat.tool', (payload) => {
     const fresh = renderTools(payload.id);
     const old = node.querySelector('.turn-tools');
     if (old) old.replaceWith(fresh); else node.prepend(fresh);
+
+    // 변경안 카드는 답의 글 아래에 둔다.
+    const proposals = renderProposals(payload.id);
+    const oldProposals = node.querySelector('.proposals');
+    if (oldProposals) {
+      if (proposals) oldProposals.replaceWith(proposals); else oldProposals.remove();
+    } else if (proposals) {
+      const body = node.querySelector('.turn-text');
+      if (body) body.after(proposals); else fresh.after(proposals);
+    }
   });
   report();
 });
@@ -472,6 +564,17 @@ on('chat.codeResult', (payload) => {
 
 // 답 안의 링크: 패널은 다른 주소로 이동하지 않는다. 호스트가 기본 브라우저로 연다(http, https, mailto만).
 turns.addEventListener('click', (event) => {
+  const change = event.target.closest('[data-proposal-action]');
+  if (change) {
+    const turn = change.closest('.turn');
+    post('chat.proposal', {
+      id: turn.dataset.id,
+      index: Number(change.dataset.index),
+      file: Number(change.dataset.file),
+      action: change.dataset.proposalAction,
+    });
+    return;
+  }
   const ref = event.target.closest('.tool-ref');
   if (ref) {
     const turn = ref.closest('.turn');

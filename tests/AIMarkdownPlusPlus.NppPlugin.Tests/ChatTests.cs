@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using AIMarkdownPlusPlus.Chat;
 using AIMarkdownPlusPlus.Core.Providers;
+using AIMarkdownPlusPlus.Core.Tasks;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Modules;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
@@ -20,13 +21,19 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         private sealed class FakeHost : INppHost
         {
             public readonly List<string> Opened = new List<string>();
-            public string ConfigDirectory => @"C:\config";
+            public string ConfigDirectory { get; set; } = @"C:\config";
             public string Document = @"C:\work\notes\plan.md";
             public DocumentInfo GetCurrentDocument() { return new DocumentInfo("1", Document); }
             public bool IsDarkMode() { return false; }
             public void OpenExternal(string target) { Opened.Add(target); }
             public readonly List<string> OpenedFiles = new List<string>();
             public bool OpenFile(string fullPath, int line) { OpenedFiles.Add(fullPath + ":" + line); return true; }
+            public readonly Dictionary<string, EditorFileState> EditorStates = new Dictionary<string, EditorFileState>(StringComparer.OrdinalIgnoreCase);
+            public readonly List<string> Reloaded = new List<string>();
+            public readonly List<string> NewDocuments = new List<string>();
+            public EditorFileState GetEditorFileState(string fullPath) { EditorFileState state; return EditorStates.TryGetValue(fullPath, out state) ? state : EditorFileState.NotOpen; }
+            public bool ReloadFile(string fullPath) { Reloaded.Add(fullPath); return true; }
+            public bool OpenNewDocument(string text, string language) { NewDocuments.Add(language + ":" + text); return true; }
         }
 
         private sealed class FakeEditor : IEditorGateway
@@ -1082,7 +1089,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
 
             Assert.Equal(2, _provider.Requests.Count);
             ChatRequest first = _provider.Requests[0];
-            Assert.Equal(3, first.Tools.Count);
+            Assert.Equal(4, first.Tools.Count);
             Assert.Contains("\"notes\"", first.System);
             Assert.DoesNotContain(root, first.System);   // 경로는 보내지 않는다
 
@@ -1125,6 +1132,135 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Contains("(sql, txt)", request.System);
             Assert.Contains("sql, txt", request.Tools[0].Description);
             Assert.Contains("최대 300줄", request.Tools[2].Description);
+        }
+
+        // ── 변경안 (module-12, Design Ref: workspace-chat §15.6) ─────────────────
+
+        private string _notes;
+
+        /// <summary>처음에는 db.md를 고치는 변경안을 내고, 결과를 받으면 답한다.</summary>
+        private void AnswerWithProposal()
+        {
+            _setup.SupportsTools = true;
+            _host.ConfigDirectory = MakeFolder("npp-config");
+            _notes = MakeNotes();
+            _chat.SetWorkFolder(_notes);
+            _provider.Answer = (request, sink, cancellation) =>
+            {
+                if (request.Turns.Last().ToolResults == null)
+                {
+                    var input = JObject.Parse("{\"summary\":\"제목을 바꾼다\",\"files\":[{\"path\":\"db.md\",\"edits\":[{\"find\":\"# DB\",\"replace\":\"# 데이터베이스\"}]}]}");
+                    var result = new ChatResult
+                    {
+                        Stop = StopKind.ToolUse,
+                        Text = "",
+                        Raw = new JArray(new JObject { ["type"] = "tool_use", ["id"] = "toolu_p", ["name"] = "propose_changes", ["input"] = input }),
+                    };
+                    result.ToolCalls.Add(new ToolCall("toolu_p", "propose_changes", input));
+                    return result;
+                }
+                sink.OnText("제목을 바꾸는 변경안입니다.");
+                return new ChatResult { Stop = StopKind.Completed, Text = "제목을 바꾸는 변경안입니다.", Raw = JArray.Parse("[{\"type\":\"text\",\"text\":\"제목을 바꾸는 변경안입니다.\"}]") };
+            };
+            _chat.Send("제목 바꿔줘");
+        }
+
+        private string Db => File.ReadAllText(Path.Combine(_notes, "db.md"));
+
+        private ChangeProposal Proposal => _chat.Session.Messages[1].ToolCalls.Single().Proposal;
+
+        [Fact]
+        public void A_proposal_is_shown_and_written_only_when_applied()
+        {
+            AnswerWithProposal();
+            string id = _chat.Session.Messages[1].Id;
+
+            Assert.Equal("# DB\n\n장애 기록\n", Db);
+            JObject shown = (JObject)_web.Last("chat.tool")["proposal"];
+            Assert.Equal("db.md", (string)shown["files"][0]["path"]);
+            Assert.Equal("pending", (string)shown["files"][0]["state"]);
+            Assert.Contains("+# 데이터베이스", (string)shown["files"][0]["preview"]);
+
+            _chat.HandleProposal(id, 0, 0, "apply");
+
+            Assert.Equal("# 데이터베이스\n\n장애 기록\n", Db);
+            Assert.Equal(ChangeState.Applied, Proposal.Files[0].State);
+            Assert.Equal("applied", (string)_web.Last("chat.tool")["proposal"]["files"][0]["state"]);
+            Assert.Empty(_host.Reloaded);   // 열려 있지 않은 파일은 다시 읽을 것이 없다
+            Assert.StartsWith(Path.Combine(_host.ConfigDirectory, "backups"), Proposal.Files[0].BackupFile);
+
+            JObject saved = JObject.Parse(FileOf(_notes, _chat.Session.Id));
+            Assert.Equal("Applied", (string)saved["turns"][1]["steps"][0]["calls"][0]["proposal"]["files"][0]["state"]);
+        }
+
+        [Fact]
+        public void The_next_question_tells_the_model_what_was_decided_once()
+        {
+            AnswerWithProposal();
+            _chat.HandleProposal(_chat.Session.Messages[1].Id, 0, -1, "reject");
+            Assert.Equal("# DB\n\n장애 기록\n", Db);
+
+            Ask("고마워", "네");
+            string sent = _provider.Requests.Last().Turns.Last().Text;
+            Assert.StartsWith("<changes name=\"변경안 결과\">", sent);
+            Assert.Contains(Proposal.Id + " db.md: 거절함", sent);
+            Assert.EndsWith("고마워", sent);
+
+            Ask("또", "네");
+            Assert.DoesNotContain("<changes", _provider.Requests.Last().Turns.Last().Text);
+            // 앞 질문의 알림은 이력에 그대로 남는다(앞부분을 고치지 않는다).
+            Assert.Contains("<changes", _provider.Requests.Last().Turns[_provider.Requests.Last().Turns.Count - 3].Text);
+        }
+
+        [Fact]
+        public void Unsaved_edits_in_Notepad_plus_plus_block_the_change()
+        {
+            AnswerWithProposal();
+            string full = Path.Combine(_notes, "db.md");
+            _host.EditorStates[full] = EditorFileState.Modified;
+
+            _chat.HandleProposal(_chat.Session.Messages[1].Id, 0, 0, "apply");
+
+            Assert.Equal(ChangeState.Failed, Proposal.Files[0].State);
+            Assert.Contains("저장하지 않은 수정", Proposal.Files[0].Message);
+            Assert.Equal("# DB\n\n장애 기록\n", Db);
+
+            _host.EditorStates[full] = EditorFileState.Clean;   // 수정을 되돌렸다
+            _chat.HandleProposal(_chat.Session.Messages[1].Id, 0, 0, "apply");
+
+            Assert.Equal(ChangeState.Applied, Proposal.Files[0].State);
+            Assert.Equal(new[] { full }, _host.Reloaded);
+        }
+
+        [Fact]
+        public void The_diff_opens_in_a_new_tab_and_bad_actions_are_ignored()
+        {
+            AnswerWithProposal();
+            string id = _chat.Session.Messages[1].Id;
+
+            _chat.HandleProposal(id, 0, -1, "diff");
+            _chat.HandleProposal(id, 0, 5, "apply");
+            _chat.HandleProposal(id, 3, 0, "apply");
+            _chat.HandleProposal(id, 0, 0, "delete");
+
+            string tab = _host.NewDocuments.Single();
+            Assert.StartsWith("diff:# 변경안 " + Proposal.Id, tab);
+            Assert.Contains("-# DB\r\n+# 데이터베이스", tab);
+            Assert.Equal(ChangeState.Pending, Proposal.Files[0].State);
+            Assert.Equal("# DB\n\n장애 기록\n", Db);
+        }
+
+        [Fact]
+        public void A_reopened_conversation_can_still_apply_its_proposal()
+        {
+            AnswerWithProposal();
+            string conversation = _chat.Session.Id;
+            _chat.NewConversation();
+            _chat.OpenConversation(conversation);
+
+            _chat.HandleProposal(_chat.Session.Messages[1].Id, 0, 0, "apply");
+
+            Assert.Equal("# 데이터베이스\n\n장애 기록\n", Db);
         }
 
         [Fact]

@@ -38,6 +38,13 @@ namespace AIMarkdownPlusPlus
         /// <summary>채팅 패널 확인 뒤에 실행할 명령. "chat.useCurrentFolder"처럼 쓴다.</summary>
         private const string CommandVariable = "AIMDPP_SMOKE_COMMAND";
 
+        // 사람이 실제 공급자로 확인할 때만 쓴다. 자동 스모크 테스트는 주지 않는다. Design Ref: workspace-chat §15.6
+        // QUESTION: 보낼 질문(없으면 "ping"과 현재 문서). APPLY=apply|diff: 답의 변경안을 모두 적용하거나 비교 탭을 연다.
+        // ANSWER_SECONDS: 답을 기다릴 시간.
+        private const string QuestionVariable = "AIMDPP_SMOKE_QUESTION";
+        private const string ApplyVariable = "AIMDPP_SMOKE_APPLY";
+        private const string AnswerSecondsVariable = "AIMDPP_SMOKE_ANSWER_SECONDS";
+
         // 맨 위에 걸친 블록의 줄 번호와 그 다음 블록의 줄 번호를 구한다. 페이지의 모듈 변수에 기대지 않는다.
         private const string Script = @"(function () {
   var scroller = document.getElementById('viewer');
@@ -72,7 +79,9 @@ namespace AIMarkdownPlusPlus
         private readonly string _outputDirectory;
         private readonly Action<string, string> _runCommand;
         private readonly Action<string, bool> _ask;
+        private readonly Func<string, int> _actOnProposals;
         private bool _asked;
+        private bool _applied;
         private IUiTimer _timer;
         private string _renderProblem;
         private string _viewerProblem;
@@ -80,10 +89,12 @@ namespace AIMarkdownPlusPlus
 
         public SmokeProbe(
             IUiDispatcher ui, IEditorGateway editor, IWebPage page, ViewerModule viewer,
-            ISettingsStore settings, string outputDirectory, Action<string, string> runCommand, Action<string, bool> ask)
+            ISettingsStore settings, string outputDirectory, Action<string, string> runCommand, Action<string, bool> ask,
+            Func<string, int> actOnProposals = null)
         {
             _runCommand = runCommand;
             _ask = ask;
+            _actOnProposals = actOnProposals;
             _ui = ui;
             _editor = editor;
             _page = page;
@@ -258,19 +269,36 @@ namespace AIMarkdownPlusPlus
                 if (payload["ready"] == null || payload["ready"].Type == JTokenType.Null) return;
 
                 _asked = true;
-                _timer.Start(AnswerTimeoutMs, () =>
+                int seconds;
+                int answerTimeout = int.TryParse(Environment.GetEnvironmentVariable(AnswerSecondsVariable), out seconds) && seconds > 0
+                    ? seconds * 1000
+                    : AnswerTimeoutMs;
+                _timer.Start(answerTimeout, () =>
                 {
                     if (!_waitingForChat) return;
                     _waitingForChat = false;
                     Finish("the chat did not finish answering");
                 });
-                _ask("ping", true);   // 현재 문서(smoke.md)를 붙인다
+                string question = Environment.GetEnvironmentVariable(QuestionVariable);
+                if (string.IsNullOrWhiteSpace(question)) _ask("ping", true);   // 현재 문서(smoke.md)를 붙인다
+                else _ask(question, false);
                 return;
             }
 
             int turns = (int?)payload["turns"] ?? 0;
             string last = (string)payload["lastState"];
             if ((bool?)payload["busy"] == true || turns < 2 || last == null || last == "streaming") return;
+
+            // 변경안을 적용해 볼 때는 한 번 누르고, 다시 그린 뒤의 보고를 기다린다.
+            string action = Environment.GetEnvironmentVariable(ApplyVariable);
+            if ((action == "apply" || action == "diff") && !_applied && _actOnProposals != null &&
+                ((int?)payload["proposalFiles"] ?? 0) > 0)
+            {
+                _applied = true;
+                // 웹 메시지 처리 안에서 Notepad++를 건드리지 않도록 버튼처럼 UI 큐에 넣는다(ChatModule과 같다).
+                _ui.Post(() => Logger.Info("Smoke chat: proposal action=" + action + ", proposals=" + _actOnProposals(action)));
+                if (action == "apply") return;   // 적용은 다시 그린 뒤의 보고를 기다린다
+            }
 
             _waitingForChat = false;
             _timer.Stop();
@@ -281,7 +309,8 @@ namespace AIMarkdownPlusPlus
                         ", scripts=" + (string)payload["lastScripts"] +
                         ", conversations=" + (string)payload["conversations"] +
                         ", attachments=" + (string)payload["attachments"] +
-                        ", tools=" + (string)payload["tools"] + ", toolRefs=" + (string)payload["toolRefs"]);
+                        ", tools=" + (string)payload["tools"] + ", toolRefs=" + (string)payload["toolRefs"] +
+                        ", proposalFiles=" + (string)payload["proposalFiles"] + ", appliedFiles=" + (string)payload["appliedFiles"]);
 
             string expected = mode == "badkey" ? "error" : "completed";
             Finish(last == expected ? null : "the chat ended as '" + last + "', expected '" + expected + "'");

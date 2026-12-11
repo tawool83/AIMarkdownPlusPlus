@@ -172,6 +172,103 @@ body {
   text-decoration: underline;
 }
 
+/* 변경안 (Design Ref: workspace-chat §15.6) */
+.proposals {
+  margin-top: 8px;
+}
+
+.proposal {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.proposal-head,
+.proposal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.proposal-title {
+  font-weight: 600;
+  margin-right: auto;
+}
+
+.proposal-summary {
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.proposal-files {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proposal-file {
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+}
+
+.proposal-path {
+  font-family: Consolas, monospace;
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+
+.proposal-count {
+  color: var(--muted);
+  font-family: Consolas, monospace;
+}
+
+.proposal-state {
+  font-size: 12px;
+}
+
+.proposal-file[data-state="applied"] .proposal-state { color: #1a7f37; }
+.proposal-file[data-state="rejected"] .proposal-state { color: var(--muted); }
+.proposal-file[data-state="failed"] .proposal-state,
+.proposal-message { color: #cf222e; }
+
+.proposal-message {
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+.proposal-button {
+  font-size: 12px;
+  padding: 1px 8px;
+}
+
+.proposal-preview > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  user-select: none;
+}
+
+.proposal-preview pre.diff {
+  margin: 4px 0 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  font: 12px/1.4 Consolas, monospace;
+  white-space: pre;
+}
+
+.diff-add { color: #1a7f37; background: rgba(46, 160, 67, 0.12); }
+.diff-del { color: #cf222e; background: rgba(248, 81, 73, 0.12); }
+.diff-hunk { color: var(--accent); }
+.diff-more { color: var(--muted); }
+
 /* 질문에 붙인 것: 이름과 줄 수만 */
 .turn-attachment {
   margin-top: 4px;

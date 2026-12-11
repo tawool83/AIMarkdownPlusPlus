@@ -39,6 +39,9 @@ namespace AIMarkdownPlusPlus.Chat
 
         /// <summary>누르면 여는 근거(파일과 줄).</summary>
         public IReadOnlyList<ToolReference> References { get; set; } = new ToolReference[0];
+
+        /// <summary>propose_changes가 낸 변경안. 사용자의 적용·거절이 여기에 남는다. Design Ref: workspace-chat §15.6</summary>
+        public ChangeProposal Proposal { get; set; }
     }
 
     /// <summary>답 안에서 도구를 부른 차례 하나: 그때 받은 블록과 글, 부른 도구들.</summary>

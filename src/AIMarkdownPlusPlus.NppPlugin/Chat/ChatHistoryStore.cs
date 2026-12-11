@@ -220,6 +220,7 @@ namespace AIMarkdownPlusPlus.Chat
                         ["path"] = reference.Path,
                         ["line"] = reference.Line,
                     })),
+                    ["proposal"] = call.Proposal == null ? null : DescribeProposal(call.Proposal),
                 })),
             };
         }
@@ -241,9 +242,55 @@ namespace AIMarkdownPlusPlus.Chat
                         .Select(item => new ToolReference((string)item["path"], (int?)item["line"] ?? 0))
                         .Where(item => !string.IsNullOrEmpty(item.Path))
                         .ToArray(),
+                    Proposal = ReadProposal(call["proposal"] as JObject),
                 });
             }
             return step;
+        }
+
+        /// <summary>변경안. 편집(찾을 글, 바꿀 글)과 비교 글도 남긴다. 다시 연 대화에서도 적용할 수 있다.</summary>
+        private static JObject DescribeProposal(ChangeProposal proposal)
+        {
+            return new JObject
+            {
+                ["id"] = proposal.Id,
+                ["summary"] = proposal.Summary,
+                ["files"] = new JArray(proposal.Files.Select(file => new JObject
+                {
+                    ["path"] = file.Path,
+                    ["hash"] = file.OriginalHash,
+                    ["edits"] = new JArray(file.Edits.Select(edit => new JObject { ["find"] = edit.Find, ["replace"] = edit.Replace })),
+                    ["added"] = file.Added,
+                    ["removed"] = file.Removed,
+                    ["diff"] = file.Diff,
+                    ["state"] = file.State.ToString(),
+                    ["message"] = file.Message,
+                    ["reported"] = file.Reported,
+                    ["backup"] = file.BackupFile,
+                })),
+            };
+        }
+
+        private static ChangeProposal ReadProposal(JObject record)
+        {
+            if (record == null) return null;
+            var files = (record["files"] as JArray ?? new JArray()).OfType<JObject>().Select(item =>
+            {
+                ChangeState state;
+                var file = new FileChange(
+                    (string)item["path"], (string)item["hash"],
+                    (item["edits"] as JArray ?? new JArray()).OfType<JObject>()
+                        .Select(edit => new TextEdit((string)edit["find"], (string)edit["replace"])).ToArray(),
+                    (int?)item["added"] ?? 0, (int?)item["removed"] ?? 0, (string)item["diff"])
+                {
+                    State = Enum.TryParse((string)item["state"], out state) ? state : ChangeState.Pending,
+                    Message = (string)item["message"] ?? "",
+                    Reported = (bool?)item["reported"] == true,
+                    BackupFile = (string)item["backup"],
+                };
+                return file;
+            }).Where(file => !string.IsNullOrEmpty(file.Path));
+            return new ChangeProposal((string)record["id"], (string)record["summary"], files);
         }
 
         private JObject ReadRecord(string folderKey, string id)

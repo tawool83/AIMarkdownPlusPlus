@@ -74,6 +74,16 @@ namespace AIMarkdownPlusPlus.Chat
                 context.Ui.Post(() => _chat.UseCode(id, block, mode));
             });
 
+            // 변경안: 적용, 거절, 비교. 웹은 말풍선 ID와 순번만 보낸다. Design Ref: workspace-chat §15.6
+            context.Web.On("chat.proposal", payload =>
+            {
+                string id = (string)payload["id"];
+                int index = (int?)payload["index"] ?? -1;
+                int file = (int?)payload["file"] ?? -1;
+                string action = (string)payload["action"];
+                context.Ui.Post(() => _chat.HandleProposal(id, index, file, action));
+            });
+
             // 도구 결과의 근거: 웹은 말풍선 ID와 순번만 보낸다. 경로는 호스트가 가진 기록에서 꺼낸다. Design Ref: workspace-chat §15.4
             context.Web.On("chat.openRef", payload =>
             {
@@ -91,6 +101,12 @@ namespace AIMarkdownPlusPlus.Chat
         internal void Ask(string text, bool attachDocument)
         {
             _chat.Send(text, attachDocument);
+        }
+
+        /// <summary>마지막 답의 변경안 모두에 apply나 diff를 누른다. smoke test가 버튼을 누르는 대신 쓴다.</summary>
+        internal int ActOnLastProposals(string action)
+        {
+            return _chat.ActOnLastProposals(action);
         }
 
         public void Execute(string commandKey)

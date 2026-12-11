@@ -38,6 +38,9 @@ namespace AIMarkdownPlusPlus.Chat
         internal const int MaxToolCalls = 25;
         internal const int MaxToolChars = 300000;
 
+        /// <summary>패널에 보이는 변경안 비교 글의 줄 수.</summary>
+        private const int PreviewLines = 80;
+
         /// <summary>요청 한 건. 공급자가 백그라운드에서 조각을 넣고, UI 타이머가 꺼내 간다.</summary>
         private sealed class Run : IChatStreamSink
         {
@@ -367,6 +370,125 @@ namespace AIMarkdownPlusPlus.Chat
         }
 
         /// <summary>
+        /// 변경안의 파일을 적용하거나 거절하거나 비교 화면을 연다. fileIndex가 -1이면 모든 파일. Design Ref: workspace-chat §15.6
+        /// 웹은 순번만 보낸다. 쓰는 것은 사용자가 누른 이때뿐이다.
+        /// </summary>
+        public void HandleProposal(string turnId, int callIndex, int fileIndex, string action)
+        {
+            ChatMessage answer = turnId == null ? null : _session.Find(turnId);
+            ToolCallRecord call = answer?.ToolCalls.ElementAtOrDefault(callIndex);
+            ChangeProposal proposal = call?.Proposal;
+            if (proposal == null || fileIndex < -1 || fileIndex >= proposal.Files.Count ||
+                (action != "apply" && action != "reject" && action != "diff"))
+            {
+                Logger.Info("Chat: ignored a proposal action that does not match a proposal");
+                return;
+            }
+
+            int[] targets = fileIndex < 0 ? Enumerable.Range(0, proposal.Files.Count).ToArray() : new[] { fileIndex };
+            if (action == "diff")
+            {
+                string diff = string.Join("\n", targets.Select(i => proposal.Files[i].Diff));
+                string header = "# 변경안 " + proposal.Id + (proposal.Summary.Length > 0 ? ": " + proposal.Summary : "") + "\n" +
+                                "# 이 탭은 보기용입니다. 적용은 채팅 패널의 [적용]으로 합니다.\n\n";
+                _context.Host.OpenNewDocument(WithLineEnding(header + diff, "\r\n"), "diff");
+                return;
+            }
+
+            foreach (int index in targets)
+            {
+                FileChange file = proposal.Files[index];
+                if (file.State == ChangeState.Applied || file.State == ChangeState.Rejected) continue;
+                file.Reported = false;
+                if (action == "reject")
+                {
+                    file.State = ChangeState.Rejected;
+                    file.Message = "거절함";
+                    continue;
+                }
+                ApplyFile(proposal, index, file);
+            }
+
+            Logger.Info("Chat proposal: action=" + action + ", files=" + targets.Length +
+                        ", applied=" + proposal.Files.Count(file => file.State == ChangeState.Applied) +
+                        ", rejected=" + proposal.Files.Count(file => file.State == ChangeState.Rejected) +
+                        ", failed=" + proposal.Files.Count(file => file.State == ChangeState.Failed));
+            Persist();
+            if (_context.Web.IsReady) _context.Web.Post("chat.tool", DescribeTool(answer.Id, call, callIndex));
+        }
+
+        /// <summary>마지막 답의 변경안 모두에 [모두 적용]이나 [비교]를 누른다. 변경안 수를 돌려준다. smoke test가 쓴다.</summary>
+        internal int ActOnLastProposals(string action)
+        {
+            ChatMessage last = _session.Last;
+            if (last == null || last.Role != ChatRole.Assistant) return 0;
+            List<ToolCallRecord> calls = last.ToolCalls.ToList();
+            int count = 0;
+            for (int index = 0; index < calls.Count; index++)
+            {
+                if (calls[index].Proposal == null) continue;
+                HandleProposal(last.Id, index, -1, action);
+                count++;
+            }
+            return count;
+        }
+
+        /// <summary>파일 하나를 쓴다. 에디터에 저장하지 않은 수정이 있으면 쓰지 않고, 열려 있으면 다시 읽게 한다.</summary>
+        private void ApplyFile(ChangeProposal proposal, int index, FileChange file)
+        {
+            string full;
+            if (_workspace == null || !_workspace.Exists() || !_workspace.TryResolve(file.Path, out full))
+            {
+                file.State = ChangeState.Failed;
+                file.Message = "작업 폴더를 찾지 못했습니다.";
+                return;
+            }
+
+            EditorFileState editor = _context.Host.GetEditorFileState(full);
+            if (editor == EditorFileState.Modified)
+            {
+                file.State = ChangeState.Failed;
+                file.Message = "Notepad++에 저장하지 않은 수정이 있어 적용하지 않았습니다. 수정을 되돌리면 다시 적용할 수 있습니다(저장하면 새 변경안이 필요합니다).";
+                return;
+            }
+
+            PluginSettings settings = _context.Settings.Current;
+            var tools = new WorkspaceTools(_workspace, ToolFileTypes.Parse(settings.ToolFileExtensions), settings.ToolReadLines);
+            BackupStore backups = string.IsNullOrEmpty(_context.Host.ConfigDirectory) ? null : BackupStore.InConfig(_context.Host.ConfigDirectory);
+            string written;
+            if (tools.ApplyChange(proposal.Id, index, file, backups, out written) && editor == EditorFileState.Clean)
+            {
+                bool reloaded = _context.Host.ReloadFile(written);
+                Logger.Info("Chat proposal: reloaded an open file=" + reloaded);
+            }
+        }
+
+        /// <summary>
+        /// 아직 모델에게 알리지 않은 변경안 결과. 다음 질문 앞에 &lt;changes&gt;로 붙는다. 없으면 null. Design Ref: workspace-chat §15.6
+        /// </summary>
+        private ChatAttachment CollectChangeReport()
+        {
+            var lines = new List<string>();
+            foreach (ChatMessage message in _session.Messages.Where(item => item.Role == ChatRole.Assistant))
+            {
+                foreach (ChangeProposal proposal in message.ToolCalls.Select(call => call.Proposal).Where(item => item != null))
+                {
+                    foreach (FileChange file in proposal.Files.Where(item => item.State != ChangeState.Pending && !item.Reported))
+                    {
+                        string result = file.State == ChangeState.Applied ? "적용함"
+                            : file.State == ChangeState.Rejected ? "거절함"
+                            : "적용하지 못함: " + file.Message;
+                        lines.Add("- " + proposal.Id + " " + file.Path + ": " + result);
+                        file.Reported = true;
+                    }
+                }
+            }
+            if (lines.Count == 0) return null;
+            return new ChatAttachment(ChatAttachment.ChangesKind, "변경안 결과",
+                "사용자가 변경안에 대해 정한 것:\n" + string.Join("\n", lines));
+        }
+
+        /// <summary>
         /// 도구 결과의 근거(파일과 줄)를 Notepad++에서 연다. 웹은 순번만 보내고 경로는 이 대화가 가진 기록에서 꺼낸다.
         /// Design Ref: workspace-chat §15.4
         /// </summary>
@@ -474,6 +596,8 @@ namespace AIMarkdownPlusPlus.Chat
             ChatMessage answer;
             ChatMessage user = _session.AddExchange(question, out answer);
             user.Attachments = attachments ?? new ChatAttachment[0];
+            ChatAttachment report = CollectChangeReport();
+            if (report != null) user.Attachments = new[] { report }.Concat(user.Attachments).ToArray();
             answer.Provider = setup.Name;
             answer.Model = setup.Model;
 
@@ -578,6 +702,7 @@ namespace AIMarkdownPlusPlus.Chat
                         IsError = outcome.IsError,
                         Summary = outcome.Summary,
                         References = outcome.References,
+                        Proposal = outcome.Proposal,
                     };
                     step.Calls.Add(record);
 
@@ -869,6 +994,31 @@ namespace AIMarkdownPlusPlus.Chat
                 summary = record.Summary,
                 error = record.IsError,
                 refs = record.References.Select(reference => new { label = reference.Label }).ToArray(),
+                proposal = record.Proposal == null ? null : DescribeProposal(record.Proposal),
+            };
+        }
+
+        /// <summary>화면에 보낼 변경안. 비교 글은 앞부분만 보낸다(전체는 [비교]가 Notepad++ 탭으로 연다).</summary>
+        private static object DescribeProposal(ChangeProposal proposal)
+        {
+            return new
+            {
+                id = proposal.Id,
+                summary = proposal.Summary,
+                files = proposal.Files.Select(file =>
+                {
+                    string[] lines = file.Diff.Replace("\r\n", "\n").Split('\n').Skip(2).ToArray();   // ---, +++ 줄은 뺀다
+                    return new
+                    {
+                        path = file.Path,
+                        added = file.Added,
+                        removed = file.Removed,
+                        state = file.State.ToString().ToLowerInvariant(),
+                        message = file.Message,
+                        preview = string.Join("\n", lines.Take(PreviewLines)).TrimEnd('\n'),
+                        truncated = lines.Length > PreviewLines + 1,
+                    };
+                }).ToArray(),
             };
         }
 

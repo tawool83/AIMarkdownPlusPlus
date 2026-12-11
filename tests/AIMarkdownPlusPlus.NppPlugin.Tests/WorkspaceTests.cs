@@ -364,6 +364,12 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             public void OpenExternal(string target) { }
             public readonly List<string> OpenedFiles = new List<string>();
             public bool OpenFile(string fullPath, int line) { OpenedFiles.Add(fullPath + ":" + line); return true; }
+            public readonly Dictionary<string, EditorFileState> EditorStates = new Dictionary<string, EditorFileState>(StringComparer.OrdinalIgnoreCase);
+            public readonly List<string> Reloaded = new List<string>();
+            public readonly List<string> NewDocuments = new List<string>();
+            public EditorFileState GetEditorFileState(string fullPath) { EditorFileState state; return EditorStates.TryGetValue(fullPath, out state) ? state : EditorFileState.NotOpen; }
+            public bool ReloadFile(string fullPath) { Reloaded.Add(fullPath); return true; }
+            public bool OpenNewDocument(string text, string language) { NewDocuments.Add(language + ":" + text); return true; }
         }
 
         private sealed class FakeEditor : IEditorGateway

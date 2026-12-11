@@ -9,9 +9,12 @@ namespace AIMarkdownPlusPlus.Chat
         public const string DocumentKind = "document";
         public const string SelectionKind = "selection";
 
+        /// <summary>변경안을 적용했는지 거절했는지 모델에게 알리는 글. 다음 질문 앞에 붙는다. Design Ref: workspace-chat §15.6</summary>
+        public const string ChangesKind = "changes";
+
         public ChatAttachment(string kind, string name, string content)
         {
-            Kind = kind == SelectionKind ? SelectionKind : DocumentKind;
+            Kind = kind == SelectionKind || kind == ChangesKind ? kind : DocumentKind;
             Name = string.IsNullOrEmpty(name) ? "문서" : name;
             Content = content ?? "";
             Lines = CountLines(Content);

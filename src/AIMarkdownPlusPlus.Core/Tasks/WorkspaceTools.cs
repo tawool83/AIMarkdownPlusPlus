@@ -34,13 +34,18 @@ namespace AIMarkdownPlusPlus.Core.Tasks
     /// <summary>도구 한 번의 결과.</summary>
     public sealed class ToolOutcome
     {
-        public ToolOutcome(string content, bool isError, string summary, IReadOnlyList<ToolReference> references = null)
+        public ToolOutcome(string content, bool isError, string summary, IReadOnlyList<ToolReference> references = null,
+            ChangeProposal proposal = null)
         {
             Content = content ?? "";
             IsError = isError;
             Summary = summary ?? "";
             References = references ?? new ToolReference[0];
+            Proposal = proposal;
         }
+
+        /// <summary>propose_changes가 만든 변경안. 다른 도구는 null.</summary>
+        public ChangeProposal Proposal { get; }
 
         /// <summary>모델에게 돌려줄 글.</summary>
         public string Content { get; }
@@ -54,7 +59,8 @@ namespace AIMarkdownPlusPlus.Core.Tasks
     }
 
     /// <summary>
-    /// 작업 폴더를 읽는 도구: list_files, search_text, read_file. Design Ref: workspace-chat §15.3
+    /// 작업 폴더를 읽는 도구: list_files, search_text, read_file. 그리고 변경안을 내는 propose_changes.
+    /// 파일을 쓰는 것은 사용자가 승인한 뒤의 ApplyChange뿐이다. Design Ref: workspace-chat §15.3, §15.6
     ///
     /// 모든 경로는 WorkspacePath.TryResolve를 거친다. 다루는 파일은 설정한 확장자(ToolFileTypes)뿐이고,
     /// 점 폴더, 숨김·시스템 항목, 링크는 WorkspaceScanner와 같이 건너뛴다. 쓰는 도구는 없다.
@@ -65,6 +71,11 @@ namespace AIMarkdownPlusPlus.Core.Tasks
         public const string ListFiles = "list_files";
         public const string SearchText = "search_text";
         public const string ReadFile = "read_file";
+        public const string ProposeChanges = "propose_changes";
+
+        /// <summary>변경안 하나의 파일 수와 파일 하나의 편집 수.</summary>
+        public const int MaxProposalFiles = 20;
+        public const int MaxEditsPerFile = 50;
 
         public const int MaxListed = 500;
         public const int MaxMatches = 100;
@@ -151,6 +162,42 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                         ["end_line"] = Prop("integer", "마지막 줄(포함). 기본 start_line + " + (readLines - 1)),
                     },
                     "path")),
+            new ToolDefinition(
+                ProposeChanges,
+                "파일을 고치는 변경안을 사용자에게 보인다. 파일은 바로 바뀌지 않고, 사용자가 비교 화면을 보고 파일마다 적용하거나 거절한다. " +
+                "편집은 찾아 바꾸기다: find는 파일에 정확히 한 번 있는 글(read_file 결과에서 줄 번호 접두사를 뺀 그대로, 공백 포함), " +
+                "replace는 그 자리에 넣을 글. 앞의 편집을 적용한 뒤의 글에서 다음 편집을 찾는다. " +
+                "find는 바꿀 곳을 하나로 정할 만큼만 짧게. 한 파일은 한 항목에 모은다. 파일 최대 " + MaxProposalFiles +
+                "개, 파일마다 편집 최대 " + MaxEditsPerFile + "개. 새 파일 만들기와 지우기는 아직 못 한다.",
+                Schema(
+                    new JObject
+                    {
+                        ["summary"] = Prop("string", "무엇을 왜 바꾸는지 한두 문장. 사용자에게 보인다"),
+                        ["files"] = new JObject
+                        {
+                            ["type"] = "array",
+                            ["description"] = "고칠 파일들",
+                            ["items"] = Schema(
+                                new JObject
+                                {
+                                    ["path"] = Prop("string", "작업 폴더 기준 상대 경로"),
+                                    ["edits"] = new JObject
+                                    {
+                                        ["type"] = "array",
+                                        ["description"] = "차례로 적용할 찾아 바꾸기",
+                                        ["items"] = Schema(
+                                            new JObject
+                                            {
+                                                ["find"] = Prop("string", "파일에 정확히 한 번 있는 글"),
+                                                ["replace"] = Prop("string", "그 자리에 넣을 글. 지우려면 빈 글"),
+                                            },
+                                            "find", "replace"),
+                                    },
+                                },
+                                "path", "edits"),
+                        },
+                    },
+                    "summary", "files")),
         };
 
         /// <summary>도구를 돌린다. 모르는 도구, 잘못된 입력, 폴더 밖 경로는 오류 결과다.</summary>
@@ -165,7 +212,8 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                     case ListFiles: return RunList(input, cancellation);
                     case SearchText: return RunSearch(input, cancellation);
                     case ReadFile: return RunRead(input);
-                    default: return Error(name, "모르는 도구입니다: " + name + ". list_files, search_text, read_file 중에서 쓰세요.");
+                    case ProposeChanges: return RunPropose(input, cancellation);
+                    default: return Error(name, "모르는 도구입니다: " + name + ". list_files, search_text, read_file, propose_changes 중에서 쓰세요.");
                 }
             }
             catch (OperationCanceledException)
@@ -352,6 +400,176 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             return new ToolOutcome(
                 result.ToString(), false, relative + " (" + start + "~" + last + "줄)",
                 new[] { new ToolReference(relative, start) });
+        }
+
+        // ── propose_changes ─────────────────────────────────────────────────
+
+        /// <summary>
+        /// 변경안을 검사하고 만든다. 파일은 쓰지 않는다. 하나라도 못 하면 변경안 전체가 오류다(일부만 보이지 않는다).
+        /// 원본 해시는 여기서 읽은 파일로 정한다. 적용할 때 파일이 그새 바뀌었으면 적용하지 않는다.
+        /// </summary>
+        private ToolOutcome RunPropose(JObject input, CancellationToken cancellation)
+        {
+            string summary = ((string)input["summary"] ?? "").Trim();
+            var files = input["files"] as JArray;
+            if (files == null || files.Count == 0) return Error(ProposeChanges, "files가 비어 있습니다. 고칠 파일과 편집을 넣으세요.");
+            if (files.Count > MaxProposalFiles)
+            {
+                return Error(ProposeChanges, "파일이 " + files.Count + "개입니다. 한 변경안에 " + MaxProposalFiles + "개까지입니다. 나눠서 제안하세요.");
+            }
+
+            var problems = new List<string>();
+            var changes = new List<FileChange>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (JObject file in files.OfType<JObject>())
+            {
+                cancellation.ThrowIfCancellationRequested();
+                string path = ((string)file["path"] ?? "").Trim();
+                string full;
+                string problem;
+                if (!TryDocument(path, out full, out problem, quiet: false))
+                {
+                    problems.Add(problem);
+                    continue;
+                }
+                string relative = _workspace.ToRelative(full);
+                if (!seen.Add(relative))
+                {
+                    problems.Add(relative + ": 같은 파일이 두 번 나온다. 편집을 한 항목에 모아라.");
+                    continue;
+                }
+
+                var edits = (file["edits"] as JArray ?? new JArray()).OfType<JObject>()
+                    .Select(edit => new TextEdit((string)edit["find"], (string)edit["replace"]))
+                    .ToList();
+                if (edits.Count == 0)
+                {
+                    problems.Add(relative + ": edits가 비어 있다.");
+                    continue;
+                }
+                if (edits.Count > MaxEditsPerFile)
+                {
+                    problems.Add(relative + ": 편집이 " + edits.Count + "개다. 파일마다 " + MaxEditsPerFile + "개까지다.");
+                    continue;
+                }
+                if (new FileInfo(full).Length > MaxReadFileBytes)
+                {
+                    problems.Add(relative + ": 파일이 너무 크다(10MB 초과).");
+                    continue;
+                }
+
+                byte[] bytes = File.ReadAllBytes(full);
+                DecodedText decoded = TextFiles.DecodeDetailed(bytes);
+                string after;
+                if (!TextEditor.TryApply(decoded, edits, out after, out problem))
+                {
+                    problems.Add(relative + " " + problem);
+                    continue;
+                }
+                if (TextFiles.Encode(after, decoded.Encoding) == null)
+                {
+                    problems.Add(relative + ": 이 파일은 ANSI(시스템 코드 페이지)로 저장되어 있어 바꿀 글의 일부 글자(이모지 등)를 쓸 수 없다. 그 글자를 빼라.");
+                    continue;
+                }
+
+                LineDiff.Result diff = LineDiff.Unified(relative, decoded.Text, after);
+                changes.Add(new FileChange(relative, TextFiles.Hash(bytes), edits, diff.Added, diff.Removed, diff.Text));
+            }
+
+            if (problems.Count > 0)
+            {
+                return Error(ProposeChanges,
+                    "변경안을 만들지 못했다. 사용자에게는 아무것도 보이지 않았다. 아래를 고쳐 전체를 다시 제안하라.\n- " + string.Join("\n- ", problems));
+            }
+
+            var proposal = new ChangeProposal(ChangeProposal.NewId(), summary, changes);
+            int added = changes.Sum(change => change.Added);
+            int removed = changes.Sum(change => change.Removed);
+            string content =
+                "변경안 " + proposal.Id + "를 사용자에게 보였다: 파일 " + changes.Count + "개 (+" + added + " -" + removed + "줄). " +
+                "아직 적용되지 않았다. 사용자가 비교 화면을 보고 파일마다 적용하거나 거절한다. " +
+                "결과는 사용자의 다음 메시지 앞에 <changes> 태그로 알려 준다. " +
+                "같은 변경을 다시 제안하지 말고, 무엇을 바꾸는지 짧게 설명한 뒤 답을 마쳐라. 적용되었다고 말하지 마라.";
+            return new ToolOutcome(
+                content, false, "변경안: 파일 " + changes.Count + "개 (+" + added + " −" + removed + ")",
+                changes.Select(change => new ToolReference(change.Path, 0)).Take(MaxReferences).ToArray(),
+                proposal);
+        }
+
+        /// <summary>
+        /// 사용자가 승인한 파일 하나를 쓴다. 원본은 backups에 남기고, 인코딩(BOM 포함)과 줄바꿈은 그대로 둔다.
+        /// 제안한 뒤에 파일이 바뀌었으면 쓰지 않는다. 에디터에 열린 파일인지는 부르는 쪽이 먼저 본다.
+        /// 성공하면 change.State = Applied, 실패하면 Failed와 까닭. full은 쓴 파일의 절대 경로(성공했을 때).
+        /// </summary>
+        public bool ApplyChange(string proposalId, int fileIndex, FileChange change, BackupStore backups, out string full)
+        {
+            full = null;
+            string problem;
+            if (!TryDocument(change.Path, out full, out problem, quiet: false))
+            {
+                return Fail(change, "파일을 찾지 못했습니다. 옮겼거나 지웠을 수 있습니다.", out full);
+            }
+
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(full);
+                if (!string.Equals(TextFiles.Hash(bytes), change.OriginalHash, StringComparison.Ordinal))
+                {
+                    return Fail(change, "제안한 뒤에 파일이 바뀌어 적용하지 않았습니다. AI에게 다시 제안해 달라고 하세요.", out full);
+                }
+
+                DecodedText decoded = TextFiles.DecodeDetailed(bytes);
+                string after;
+                if (!TextEditor.TryApply(decoded, change.Edits, out after, out problem))
+                {
+                    return Fail(change, "변경안을 적용하지 못했습니다.", out full);
+                }
+                byte[] output = TextFiles.Encode(after, decoded.Encoding);
+                if (output == null) return Fail(change, "파일의 인코딩(ANSI)으로 쓸 수 없는 글자가 있습니다.", out full);
+
+                change.BackupFile = backups?.Save(proposalId, fileIndex, change.Path, bytes);
+                WriteReplacing(full, output);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return Fail(change, "파일에 쓸 수 없습니다(읽기 전용이거나 권한이 없음).", out full);
+            }
+            catch (IOException ex)
+            {
+                return Fail(change, "파일에 쓰지 못했습니다(" + ex.GetType().Name + "). 다른 프로그램이 쓰고 있는지 확인하세요.", out full);
+            }
+
+            change.State = ChangeState.Applied;
+            change.Message = "적용함";
+            return true;
+        }
+
+        private static bool Fail(FileChange change, string message, out string full)
+        {
+            full = null;
+            change.State = ChangeState.Failed;
+            change.Message = message;
+            return false;
+        }
+
+        /// <summary>같은 폴더의 임시 파일에 쓴 뒤 바꿔 넣는다. 도중에 멈춰도 원본이 반쯤 쓰인 채로 남지 않는다.</summary>
+        private static void WriteReplacing(string full, byte[] bytes)
+        {
+            string temp = Path.Combine(Path.GetDirectoryName(full), "." + Path.GetFileName(full) + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp");
+            File.WriteAllBytes(temp, bytes);
+            try
+            {
+                File.Replace(temp, full, null, true);
+            }
+            catch (Exception ex) when (ex is IOException || ex is PlatformNotSupportedException)
+            {
+                // 바꿔 넣기를 못 하는 드라이브(일부 네트워크 드라이브)는 그대로 덮어쓴다.
+                File.WriteAllBytes(full, bytes);
+            }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
         }
 
         // ── 경로와 파일 ──────────────────────────────────────────────────────
@@ -549,34 +767,4 @@ namespace AIMarkdownPlusPlus.Core.Tasks
         }
     }
 
-    /// <summary>문서 파일 읽기. Notepad++처럼 BOM, UTF-8, 시스템 코드 페이지 순으로 본다. Design Ref: workspace-chat §15.3</summary>
-    public static class TextFiles
-    {
-        private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
-
-        public static string Read(string path)
-        {
-            return Decode(File.ReadAllBytes(path));
-        }
-
-        public static string Decode(byte[] bytes)
-        {
-            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
-            {
-                return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
-            }
-            if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
-            if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
-
-            try
-            {
-                return StrictUtf8.GetString(bytes);
-            }
-            catch (DecoderFallbackException)
-            {
-                // UTF-8이 아니면 ANSI(한국어 Windows는 CP949)로 본다.
-                return Encoding.Default.GetString(bytes);
-            }
-        }
-    }
 }

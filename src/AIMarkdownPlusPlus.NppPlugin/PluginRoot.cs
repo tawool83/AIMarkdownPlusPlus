@@ -191,7 +191,7 @@ namespace AIMarkdownPlusPlus
                 _smokeProbe = new SmokeProbe(
                     _ui, editor, _slots[0].Panel.Page, viewer, _settings, _configDirectory,
                     (module, key) => RunModuleCommand(_slots.First(slot => slot.Manifest.Name == module), key),
-                    chat.Ask);
+                    chat.Ask, chat.ActOnLastProposals);
                 viewer.Rendered += _smokeProbe.OnViewerRendered;
                 chat.Rendered += _smokeProbe.OnChatRendered;
             }
