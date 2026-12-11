@@ -21,15 +21,21 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         {
             public readonly List<string> Opened = new List<string>();
             public string ConfigDirectory => @"C:\config";
-            public DocumentInfo GetCurrentDocument() { return new DocumentInfo("1", "new 1"); }
+            public string Document = @"C:\work\notes\plan.md";
+            public DocumentInfo GetCurrentDocument() { return new DocumentInfo("1", Document); }
             public bool IsDarkMode() { return false; }
             public void OpenExternal(string target) { Opened.Add(target); }
         }
 
         private sealed class FakeEditor : IEditorGateway
         {
-            public string GetText() { return ""; }
-            public long GetTextLength() { return 0; }
+            public string Text = "";
+            public string SelectedText = "";
+            public int TextReads;
+            public long? Length;
+            public string GetText() { TextReads++; return Text; }
+            public long GetTextLength() { return Length ?? System.Text.Encoding.UTF8.GetByteCount(Text); }
+            public string GetSelectedText() { return Selection ? SelectedText : ""; }
             public int GetLineCount() { return 1; }
             public int GetLinesOnScreen() { return 40; }
             public int GetFirstVisibleDocLine() { return 0; }
@@ -58,6 +64,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             public void Post(string type, object payload) { Posts.Add(new KeyValuePair<string, JObject>(type, JObject.FromObject(payload))); }
             public JObject Last(string type) { return Posts.Last(post => post.Key == type).Value; }
             public int Count(string type) { return Posts.Count(post => post.Key == type); }
+            public IEnumerable<JObject> All(string type) { return Posts.Where(post => post.Key == type).Select(post => post.Value); }
         }
 
         private sealed class FakePage : IWebPage
@@ -869,6 +876,125 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Empty(_records.List("../.."));
             Assert.True(_records.Write("none", "ok-1", "a"));
             Assert.Equal("a", _records.Read("none", "ok-1"));
+        }
+
+        // ── C9 맥락 첨부 (module-8) ────────────────────────────────────────────
+
+        [Fact]
+        public void The_document_is_sent_inside_document_tags_and_the_bubble_shows_only_its_name()
+        {
+            _editor.Text = "# 계획\n\n- 할 일\n";
+
+            _chat.Send("요약해 줘", attachDocument: true);
+
+            string sent = _provider.Requests.Single().Turns.Single().Text;
+            Assert.Equal("<document name=\"plan.md\">\n# 계획\n\n- 할 일\n</document>\n\n요약해 줘", sent);
+
+            JObject turn = _web.All("chat.turn").First();
+            Assert.Equal("요약해 줘", (string)turn["text"]);
+            Assert.Equal("plan.md", (string)turn["attachments"][0]["name"]);
+            Assert.Equal(3, (int)turn["attachments"][0]["lines"]);
+            Assert.Null(turn["attachments"][0]["content"]);
+        }
+
+        [Fact]
+        public void A_selection_is_sent_after_the_document()
+        {
+            _editor.Text = "전체";
+            _editor.Selection = true;
+            _editor.SelectedText = "고른 \"부분\"";
+            _host.Document = @"C:\work\a&b.md";
+
+            _chat.Send("이 부분은?", attachDocument: true, attachSelection: true);
+
+            Assert.Equal(
+                "<document name=\"a&amp;b.md\">\n전체\n</document>\n\n<selection name=\"a&amp;b.md\">\n고른 \"부분\"\n</selection>\n\n이 부분은?",
+                _provider.Requests.Single().Turns.Single().Text);
+        }
+
+        [Fact]
+        public void A_missing_selection_is_explained_and_nothing_is_sent()
+        {
+            _chat.Send("이 부분은?", attachSelection: true);
+
+            Assert.Empty(_provider.Requests);
+            Assert.Empty(_chat.Session.Messages);
+            Assert.Contains("선택한 영역이 없습니다", (string)_web.Last("chat.notice")["text"]);
+            Assert.False((bool)_web.Last("chat.state")["busy"]);   // 웹은 이것을 받고 입력창의 글을 남긴다
+        }
+
+        [Fact]
+        public void Exactly_the_limit_is_sent_but_one_more_character_is_not()
+        {
+            _editor.Text = new string('a', ChatContextBuilder.MaxChars);
+            _chat.Send("질문", attachDocument: true);
+            Assert.Single(_provider.Requests);
+
+            _editor.Text = new string('a', ChatContextBuilder.MaxChars + 1);
+            _chat.Send("질문", attachDocument: true);
+            Assert.Single(_provider.Requests);
+            Assert.Contains("400,001자", (string)_web.Last("chat.notice")["text"]);
+        }
+
+        [Fact]
+        public void A_huge_document_is_refused_before_it_is_read()
+        {
+            _editor.Length = ChatContextBuilder.MaxBytesBeforeReading + 1;
+
+            _chat.Send("질문", attachDocument: true);
+
+            Assert.Equal(0, _editor.TextReads);
+            Assert.Empty(_provider.Requests);
+            Assert.Contains("너무 큽니다", (string)_web.Last("chat.notice")["text"]);
+        }
+
+        [Fact]
+        public void Follow_up_questions_and_retries_keep_the_attached_document()
+        {
+            _editor.Text = "문서 내용";
+            _provider.Answer = (request, sink, cancellation) => { throw new ProviderException(ProviderErrorKind.Network); };
+            _chat.Send("요약", attachDocument: true);
+
+            _provider.Answer = (request, sink, cancellation) => new ChatResult { Stop = StopKind.Completed, Text = "요약입니다" };
+            _editor.Text = "바뀐 내용";
+            _chat.Retry();
+            Assert.Contains("문서 내용", _provider.Requests[1].Turns.Single().Text);
+
+            _chat.Send("더 짧게");
+            Assert.Contains("문서 내용", _provider.Requests[2].Turns[0].Text);
+            Assert.Equal("더 짧게", _provider.Requests[2].Turns[2].Text);
+        }
+
+        [Fact]
+        public void Attachments_are_saved_and_come_back_with_the_conversation()
+        {
+            _chat.SetWorkFolder(FolderA);
+            _editor.Text = "기록될 내용";
+            Ask("첨부 없는 질문", "답");
+
+            _now = _now.AddMinutes(1);
+            _chat.NewConversation();
+            _provider.Answer = (request, sink, cancellation) => new ChatResult { Stop = StopKind.Completed, Text = "네" };
+            _chat.Send("문서 봐 줘", attachDocument: true);
+            string withDocument = _chat.Session.Id;
+            Assert.Contains("기록될 내용", FileOf(FolderA, withDocument));
+
+            _chat.SetWorkFolder(FolderB);
+            _chat.SetWorkFolder(FolderA);
+            Assert.Equal(withDocument, _chat.Session.Id);
+            Assert.Equal("기록될 내용", _chat.Session.Messages[0].Attachments.Single().Content);
+            Assert.Equal(1, (int)_web.Last("chat.conversation")["turns"][0]["attachments"][0]["lines"]);
+        }
+
+        [Theory]
+        [InlineData("", 0)]
+        [InlineData("한 줄", 1)]
+        [InlineData("한 줄\n", 1)]
+        [InlineData("a\r\nb\r\nc", 3)]
+        [InlineData("a\rb", 2)]
+        public void Lines_are_counted_like_the_editor(string content, int lines)
+        {
+            Assert.Equal(lines, new ChatAttachment("document", "a.md", content).Lines);
         }
 
         [Fact]

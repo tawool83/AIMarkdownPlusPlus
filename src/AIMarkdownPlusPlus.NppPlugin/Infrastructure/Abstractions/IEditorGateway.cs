@@ -31,6 +31,9 @@ namespace AIMarkdownPlusPlus.Infrastructure.Abstractions
         /// <summary>선택한 영역이 있는가.</summary>
         bool HasSelection();
 
+        /// <summary>선택한 글. 여러 곳을 골랐으면 이어 붙인 것. 없으면 빈 문자열.</summary>
+        string GetSelectedText();
+
         /// <summary>문서의 줄바꿈: "\r\n", "\n", "\r".</summary>
         string GetLineEnding();
 

@@ -46,6 +46,9 @@ namespace AIMarkdownPlusPlus.Chat
         /// <summary>공급자가 돌려준 내용 블록. 끝까지 받은 답에만 있다.</summary>
         public JArray Raw { get; set; }
 
+        /// <summary>질문에 붙인 문서와 선택 영역. 화면에는 이름과 줄 수만 보인다.</summary>
+        public IReadOnlyList<ChatAttachment> Attachments { get; set; } = new ChatAttachment[0];
+
         /// <summary>이 답에 쓴 토큰 수. 기록에만 남긴다.</summary>
         public long InputTokens { get; set; }
 
@@ -159,10 +162,10 @@ namespace AIMarkdownPlusPlus.Chat
         public ChatMessage Last => _messages.Count > 0 ? _messages[_messages.Count - 1] : null;
 
         /// <summary>
-        /// 마지막 답이 끝까지 오지 않았으면(오류, 중단, 거절) 그 질문과 답을 빼고 질문 글을 돌려준다.
+        /// 마지막 답이 끝까지 오지 않았으면(오류, 중단, 거절) 그 질문과 답을 빼고 질문을 돌려준다(첨부도 함께).
         /// 다시 시도할 것이 없으면 null.
         /// </summary>
-        public string RemoveLastFailedExchange()
+        public ChatMessage RemoveLastFailedExchange()
         {
             if (_messages.Count < 2) return null;
 
@@ -176,7 +179,7 @@ namespace AIMarkdownPlusPlus.Chat
             }
 
             _messages.RemoveRange(_messages.Count - 2, 2);
-            return user.Text;
+            return user;
         }
 
         /// <summary>
@@ -198,11 +201,12 @@ namespace AIMarkdownPlusPlus.Chat
                 bool empty = answer.Text.Length == 0 && (answer.Raw == null || answer.Raw.Count == 0);
                 if (!whole || empty) continue;
 
-                turns.Add(new ChatTurn(ChatRole.User, user.Text));
+                turns.Add(new ChatTurn(ChatRole.User, ChatContextBuilder.Compose(user.Attachments, user.Text)));
                 turns.Add(new ChatTurn(ChatRole.Assistant, answer.Text, answer.Provider, answer.Raw));
             }
 
-            turns.Add(new ChatTurn(ChatRole.User, currentQuestion.Text));
+            // 앞의 질문에 붙인 문서도 다시 보낸다. 이어서 묻는 질문이 그 문서를 가리킬 수 있다.
+            turns.Add(new ChatTurn(ChatRole.User, ChatContextBuilder.Compose(currentQuestion.Attachments, currentQuestion.Text)));
             return turns;
         }
 

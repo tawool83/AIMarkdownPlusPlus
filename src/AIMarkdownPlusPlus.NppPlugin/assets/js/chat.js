@@ -22,6 +22,8 @@ const newChat = document.getElementById('new-chat');
 const history = document.getElementById('history');
 const conversationList = document.getElementById('conversation-list');
 const deleteChat = document.getElementById('delete-chat');
+const attachDocument = document.getElementById('attach-document');
+const attachSelection = document.getElementById('attach-selection');
 
 // 이 작업 폴더의 대화 목록과 지금 대화. 호스트가 보내 준다.
 let conversations = { items: [], currentId: null };
@@ -178,6 +180,11 @@ function renderTurn(node, turn, thinking, isLast) {
 
   if (turn.role === 'user') {
     if (turn.text) node.append(element('div', 'turn-text', turn.text));
+    // 붙인 내용은 보이지 않고 이름과 줄 수만 보인다.
+    for (const attachment of turn.attachments || []) {
+      const label = (attachment.kind === 'selection' ? '선택 영역 · ' : '') + attachment.name + ' (' + attachment.lines + '줄)';
+      node.append(element('div', 'turn-attachment', '📎 ' + label));
+    }
   } else if (turn.html) {
     const body = element('div', 'turn-text markdown');
     renderAnswer(body, turn);
@@ -263,6 +270,8 @@ function refreshComposer() {
   setupText.textContent = REASONS[chat.reason] || 'AI 공급자를 설정해 주세요.';
 
   input.disabled = !ready;
+  attachDocument.disabled = !ready;
+  attachSelection.disabled = !ready;
   send.textContent = chat.busy ? '중단' : '보내기';
   send.disabled = chat.busy ? false : (!ready || waitingForHost || input.value.trim() === '');
   hint.textContent = ready ? [chat.provider, chat.model].filter(Boolean).join(' · ') : '';
@@ -282,6 +291,7 @@ function report() {
     busy: chat.busy === true,
     turns: turns.children.length,
     conversations: (conversations.items || []).length,
+    attachments: turns.querySelectorAll('.turn-attachment').length,
     lastState: last ? last.dataset.state : null,
     lastChars: lastText ? lastText.textContent.length : 0,
     lastCodeBlocks: lastAnswer ? Number(lastAnswer.dataset.codeBlocks || 0) : 0,
@@ -303,7 +313,11 @@ function submit() {
   // 입력창은 호스트가 질문을 받아들인 뒤(chat.turn)에 비운다. 거절되면 글이 남는다.
   waitingForHost = true;
   refreshComposer();
-  post('chat.send', { text: text });
+  post('chat.send', {
+    text: text,
+    attachDocument: isOn(attachDocument),
+    attachSelection: isOn(attachSelection),
+  });
 }
 
 on('chat.workspace', (payload) => {
@@ -341,10 +355,21 @@ on('chat.conversation', (payload) => {
   report();
 });
 
+function isOn(toggle) {
+  return toggle.getAttribute('aria-pressed') === 'true';
+}
+
+function setToggle(toggle, on) {
+  toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
+
 on('chat.turn', (payload) => {
   keepAtBottom(() => addTurn(payload));
   if (payload.role === 'user') {
     input.value = '';
+    // 첨부는 그 질문 한 번에만 쓴다.
+    setToggle(attachDocument, false);
+    setToggle(attachSelection, false);
     // 방금 보낸 질문은 항상 보이게 한다.
     messages.scrollTop = messages.scrollHeight;
   }
@@ -396,6 +421,9 @@ input.addEventListener('keydown', (event) => {
 });
 
 newChat.addEventListener('click', () => post('chat.new', {}));
+for (const toggle of [attachDocument, attachSelection]) {
+  toggle.addEventListener('click', () => setToggle(toggle, !isOn(toggle)));
+}
 deleteChat.addEventListener('click', () => {
   if (conversations.currentId) post('chat.delete', { id: conversations.currentId });
 });

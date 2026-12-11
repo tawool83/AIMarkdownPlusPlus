@@ -46,7 +46,9 @@ namespace AIMarkdownPlusPlus.Chat
             context.Web.On("chat.send", payload =>
             {
                 string text = (string)payload["text"];
-                context.Ui.Post(() => _chat.Send(text));
+                bool attachDocument = (bool?)payload["attachDocument"] ?? false;
+                bool attachSelection = (bool?)payload["attachSelection"] ?? false;
+                context.Ui.Post(() => _chat.Send(text, attachDocument, attachSelection));
             });
             context.Web.On("chat.cancel", payload => _chat.Cancel());
             context.Web.On("chat.retry", payload => context.Ui.Post(() => _chat.Retry()));
@@ -73,9 +75,9 @@ namespace AIMarkdownPlusPlus.Chat
         }
 
         /// <summary>질문을 보낸다. smoke test가 쓴다.</summary>
-        internal void Ask(string text)
+        internal void Ask(string text, bool attachDocument)
         {
-            _chat.Send(text);
+            _chat.Send(text, attachDocument);
         }
 
         public void Execute(string commandKey)

@@ -71,7 +71,7 @@ namespace AIMarkdownPlusPlus
         private readonly ISettingsStore _settings;
         private readonly string _outputDirectory;
         private readonly Action<string, string> _runCommand;
-        private readonly Action<string> _ask;
+        private readonly Action<string, bool> _ask;
         private bool _asked;
         private IUiTimer _timer;
         private string _renderProblem;
@@ -80,7 +80,7 @@ namespace AIMarkdownPlusPlus
 
         public SmokeProbe(
             IUiDispatcher ui, IEditorGateway editor, IWebPage page, ViewerModule viewer,
-            ISettingsStore settings, string outputDirectory, Action<string, string> runCommand, Action<string> ask)
+            ISettingsStore settings, string outputDirectory, Action<string, string> runCommand, Action<string, bool> ask)
         {
             _runCommand = runCommand;
             _ask = ask;
@@ -264,7 +264,7 @@ namespace AIMarkdownPlusPlus
                     _waitingForChat = false;
                     Finish("the chat did not finish answering");
                 });
-                _ask("ping");
+                _ask("ping", true);   // 현재 문서(smoke.md)를 붙인다
                 return;
             }
 
@@ -279,7 +279,8 @@ namespace AIMarkdownPlusPlus
                         ", codeBlocks=" + (string)payload["lastCodeBlocks"] +
                         ", highlighted=" + (string)payload["lastHighlighted"] +
                         ", scripts=" + (string)payload["lastScripts"] +
-                        ", conversations=" + (string)payload["conversations"]);
+                        ", conversations=" + (string)payload["conversations"] +
+                        ", attachments=" + (string)payload["attachments"]);
 
             string expected = mode == "badkey" ? "error" : "completed";
             Finish(last == expected ? null : "the chat ended as '" + last + "', expected '" + expected + "'");

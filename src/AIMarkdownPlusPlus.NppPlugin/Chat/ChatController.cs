@@ -216,11 +216,19 @@ namespace AIMarkdownPlusPlus.Chat
         }
 
         /// <summary>질문을 보낸다. 보낼 수 없는 상태면 아무것도 하지 않는다. 어느 쪽이든 chat.state를 다시 보낸다.</summary>
-        public void Send(string text)
+        /// <param name="attachDocument">현재 문서 전체를 붙인다.</param>
+        /// <param name="attachSelection">선택 영역을 붙인다.</param>
+        public void Send(string text, bool attachDocument = false, bool attachSelection = false)
         {
             try
             {
-                StartExchange((text ?? "").Trim());
+                string question = (text ?? "").Trim();
+                if (question.Length == 0 || _run != null) return;
+
+                IReadOnlyList<ChatAttachment> attachments;
+                if (!TryCollect(attachDocument, attachSelection, out attachments)) return;
+
+                StartExchange(question, attachments);
             }
             finally
             {
@@ -240,11 +248,18 @@ namespace AIMarkdownPlusPlus.Chat
         {
             if (_run != null) return;
 
-            string question = _session.RemoveLastFailedExchange();
+            ChatMessage question = _session.RemoveLastFailedExchange();
             if (question == null) return;
 
             PostConversation();
-            Send(question);
+            try
+            {
+                StartExchange(question.Text, question.Attachments);
+            }
+            finally
+            {
+                PostState();
+            }
         }
 
         /// <summary>길이 한도에서 끊긴 마지막 답을 이어 받는다. Design Ref: workspace-chat §14.9</summary>
@@ -339,7 +354,54 @@ namespace AIMarkdownPlusPlus.Chat
 
         // ── 보내기 ───────────────────────────────────────────────────────────
 
-        private void StartExchange(string question)
+        /// <summary>
+        /// 붙일 내용을 에디터에서 읽는다. 선택이 없거나 너무 크면 알리고 false. 조용히 자르지 않는다.
+        /// Design Ref: workspace-chat §14.7 맥락 첨부
+        /// </summary>
+        private bool TryCollect(bool attachDocument, bool attachSelection, out IReadOnlyList<ChatAttachment> attachments)
+        {
+            attachments = new ChatAttachment[0];
+            if (!attachDocument && !attachSelection) return true;
+
+            var list = new List<ChatAttachment>();
+            string name = _context.Host.GetCurrentDocument().FileName;
+
+            if (attachDocument)
+            {
+                // 아주 큰 문서는 읽기 전에 거른다.
+                long bytes = _context.Editor.GetTextLength();
+                if (bytes > ChatContextBuilder.MaxBytesBeforeReading)
+                {
+                    PostNotice("문서가 너무 큽니다. 한 번에 " + ChatContextBuilder.MaxChars.ToString("N0") +
+                               "자까지 붙일 수 있습니다. 선택 영역으로 줄여 주세요.");
+                    return false;
+                }
+                // 저장하지 않은 수정도 에디터에 보이는 그대로 붙인다.
+                list.Add(new ChatAttachment(ChatAttachment.DocumentKind, name, _context.Editor.GetText()));
+            }
+
+            if (attachSelection)
+            {
+                if (!_context.Editor.HasSelection())
+                {
+                    PostNotice("선택한 영역이 없습니다. 에디터에서 붙일 부분을 고른 뒤 다시 보내 주세요.");
+                    return false;
+                }
+                list.Add(new ChatAttachment(ChatAttachment.SelectionKind, name, _context.Editor.GetSelectedText()));
+            }
+
+            int total = ChatContextBuilder.TotalChars(list);
+            if (total > ChatContextBuilder.MaxChars)
+            {
+                PostNotice(ChatContextBuilder.TooLarge(total));
+                return false;
+            }
+
+            attachments = list;
+            return true;
+        }
+
+        private void StartExchange(string question, IReadOnlyList<ChatAttachment> attachments)
         {
             if (question.Length == 0 || _run != null) return;
 
@@ -352,6 +414,7 @@ namespace AIMarkdownPlusPlus.Chat
 
             ChatMessage answer;
             ChatMessage user = _session.AddExchange(question, out answer);
+            user.Attachments = attachments ?? new ChatAttachment[0];
             answer.Provider = setup.Name;
             answer.Model = setup.Model;
 
@@ -611,6 +674,13 @@ namespace AIMarkdownPlusPlus.Chat
             });
         }
 
+        /// <summary>입력창 위의 알림 줄. 보내지 못한 이유를 알린다. 질문은 입력창에 남는다.</summary>
+        private void PostNotice(string text)
+        {
+            Logger.Info("Chat: did not send: " + text);
+            if (_context.Web.IsReady) _context.Web.Post("chat.notice", new { text, kind = "error" });
+        }
+
         private void PostConversations()
         {
             if (!_context.Web.IsReady) return;
@@ -637,7 +707,14 @@ namespace AIMarkdownPlusPlus.Chat
         {
             if (message.Role == ChatRole.User)
             {
-                return new { id = message.Id, role = "user", text = message.Text, state = message.StateName };
+                return new
+                {
+                    id = message.Id,
+                    role = "user",
+                    text = message.Text,
+                    state = message.StateName,
+                    attachments = message.Attachments.Select(item => new { kind = item.Kind, name = item.Name, lines = item.Lines }).ToArray(),
+                };
             }
 
             string html = message.Html ?? (message.Text.Length > 0 ? _renderer.Render(message.Text).Html : "");

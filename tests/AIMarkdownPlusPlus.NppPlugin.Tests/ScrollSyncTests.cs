@@ -133,6 +133,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             }
 
             public bool HasSelection() { return false; }
+            public string GetSelectedText() { return ""; }
             public string GetLineEnding() { return "\r\n"; }
             public bool InsertText(string text, bool replaceSelection) { return true; }
         }

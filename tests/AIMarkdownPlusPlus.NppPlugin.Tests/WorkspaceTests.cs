@@ -360,6 +360,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             public int GetFirstVisibleDocLine() { return 0; }
             public void SetFirstVisibleDocLine(int line) { }
             public bool HasSelection() { return false; }
+            public string GetSelectedText() { return ""; }
             public string GetLineEnding() { return "\r\n"; }
             public bool InsertText(string text, bool replaceSelection) { return true; }
         }

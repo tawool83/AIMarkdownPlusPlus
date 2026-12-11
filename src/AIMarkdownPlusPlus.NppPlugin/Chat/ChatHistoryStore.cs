@@ -116,6 +116,13 @@ namespace AIMarkdownPlusPlus.Chat
                     message.Model = (string)turn["model"];
                     message.Raw = turn["raw"] as JArray;
                     message.InputTokens = (long?)turn["inputTokens"] ?? 0;
+                    var attachments = turn["attachments"] as JArray;
+                    if (attachments != null)
+                    {
+                        message.Attachments = attachments.OfType<JObject>()
+                            .Select(item => new ChatAttachment((string)item["kind"], (string)item["name"], (string)item["content"]))
+                            .ToArray();
+                    }
                     message.OutputTokens = (long?)turn["outputTokens"] ?? 0;
                 }
 
@@ -161,6 +168,17 @@ namespace AIMarkdownPlusPlus.Chat
                 ["role"] = message.Role == ChatRole.User ? "user" : "assistant",
                 ["text"] = message.Text,
             };
+            if (message.Attachments.Count > 0)
+            {
+                // 붙인 내용도 그대로 남긴다. 다시 연 대화에서 이어 물을 때 다시 보낸다. 기록은 암호화하지 않는다(README).
+                turn["attachments"] = new JArray(message.Attachments.Select(attachment => new JObject
+                {
+                    ["kind"] = attachment.Kind,
+                    ["name"] = attachment.Name,
+                    ["lines"] = attachment.Lines,
+                    ["content"] = attachment.Content,
+                }));
+            }
             if (message.Role == ChatRole.Assistant)
             {
                 // 받는 중에 저장되면(작업 폴더를 바꿀 때) 중단된 것으로 남긴다.

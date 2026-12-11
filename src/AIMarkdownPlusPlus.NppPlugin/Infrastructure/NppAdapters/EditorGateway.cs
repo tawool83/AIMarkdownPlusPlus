@@ -73,6 +73,35 @@ namespace AIMarkdownPlusPlus.Infrastructure.NppAdapters
             return Send(CurrentScintilla(), SciMsg.SCI_GETSELECTIONEMPTY) == IntPtr.Zero;
         }
 
+        public string GetSelectedText()
+        {
+            IntPtr scintilla = CurrentScintilla();
+            if (Send(scintilla, SciMsg.SCI_GETSELECTIONEMPTY) != IntPtr.Zero) return "";
+
+            // 길이에 끝의 NUL이 들어가는지는 Scintilla 버전마다 다르다. 넉넉히 잡고 NUL 앞까지 쓴다.
+            long length = Send(scintilla, SciMsg.SCI_GETSELTEXT).ToInt64();
+            if (length <= 0) return "";
+            if (length > int.MaxValue - 2) throw new InvalidOperationException("Selection is too large to read.");
+
+            int byteCount = (int)length;
+            IntPtr buffer = Marshal.AllocHGlobal(byteCount + 2);
+            try
+            {
+                Marshal.WriteByte(buffer, byteCount, 0);
+                Marshal.WriteByte(buffer, byteCount + 1, 0);
+                Send(scintilla, SciMsg.SCI_GETSELTEXT, IntPtr.Zero, buffer);
+
+                var bytes = new byte[byteCount];
+                Marshal.Copy(buffer, bytes, 0, byteCount);
+                int end = Array.IndexOf(bytes, (byte)0);
+                return DocumentEncoding(scintilla).GetString(bytes, 0, end < 0 ? byteCount : end);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+
         public string GetLineEnding()
         {
             switch ((int)Send(CurrentScintilla(), SciMsg.SCI_GETEOLMODE).ToInt64())

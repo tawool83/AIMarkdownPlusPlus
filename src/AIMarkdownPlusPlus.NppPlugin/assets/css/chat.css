@@ -97,6 +97,42 @@ body {
   text-decoration: none;
 }
 
+/* 첨부 토글: 입력창 위 */
+.attach-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.toggle {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.toggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 질문에 붙인 것: 이름과 줄 수만 */
+.turn-attachment {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 /* 대화 목록: 머리 바로 아래 한 줄 */
 .history {
   display: flex;

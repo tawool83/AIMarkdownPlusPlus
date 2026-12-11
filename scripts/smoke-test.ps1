@@ -74,6 +74,9 @@ if (Test-Path $log) { Remove-Item $log -Force }
 $configDir = Split-Path $log -Parent
 $settingsFile = Join-Path $configDir 'settings.json'
 if (Test-Path $settingsFile) { Remove-Item $settingsFile -Force }
+# Each run starts without chat history, so the probe sees only its own conversation.
+$chatsDir = Join-Path $configDir 'chats'
+if (Test-Path $chatsDir) { Remove-Item $chatsDir -Recurse -Force }
 if ($SettingsJson) {
     $null = New-Item -ItemType Directory -Force $configDir
     [System.IO.File]::WriteAllText($settingsFile, $SettingsJson, (New-Object System.Text.UTF8Encoding($false)))
