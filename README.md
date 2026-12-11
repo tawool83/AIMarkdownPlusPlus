@@ -1,9 +1,11 @@
 # AIMarkdownPlusPlus
 
-Notepad++ 안에서 Markdown을 미리 보고, 다음 단계에서 AI 채팅을 붙일 플러그인이다.
+Notepad++ 안에서 Markdown을 미리 보고, 작업 폴더의 문서를 AI 채팅으로 다루기 위한 플러그인이다.
 [MarkdownViewer++](https://github.com/nea/MarkdownViewerPlusPlus)에서 출발해 렌더링을 WebView2로 다시 작성했다.
 
-현재는 1단계(뷰어)까지 구현되어 있다. AI 채팅은 탭 자리만 있고 "준비 중"이다.
+현재 구현된 것은 뷰어, 별도 패널로 뜨는 채팅 화면, 작업 폴더 지정까지다.
+**AI와 대화하는 기능은 아직 없다.** 채팅 패널에는 입력창이 있지만 보내기 버튼은 꺼져 있다.
+AI 공급자 연결, 폴더 검색, 파일 작업은 [계획 문서](docs/01-plan/features/ai-workspace-chat.plan.md)의 다음 단계다.
 
 ## 기능
 
@@ -16,6 +18,17 @@ Notepad++ 안에서 Markdown을 미리 보고, 다음 단계에서 AI 채팅을 
 - 확장자 필터로 미리보기할 파일을 고른다.
 - 기본 설정에서는 외부 네트워크를 쓰지 않는다. 문서의 `http(s)` 이미지는 설정에서 "원격 이미지 표시"를 켰을 때만 받아 온다. 문서가 가리킨 네트워크 공유(`\\host\share`)의 이미지는 열지 않는다.
 - 문서에 들어 있는 스크립트는 실행되지 않는다.
+
+"AI 기능 사용"을 켜면(기본값은 꺼짐) 다음이 더해진다.
+
+- 채팅 패널이 미리보기와 따로 뜬다. 처음에는 아래쪽에 붙고, 끌어서 옮기면 Notepad++가 그 자리를 기억한다.
+- 작업 폴더를 하나 지정한다. 메뉴의 **작업 폴더 지정...**, **현재 문서의 폴더를 작업 폴더로**, 또는 설정 창에서 정한다.
+- 지정한 폴더는 Notepad++의 "폴더를 작업 영역으로" 창에 열리고, 채팅 패널에 폴더 이름과 문서 수(md, markdown, txt)가 나온다.
+- 드라이브 전체, 사용자 폴더 전체, 네트워크 경로는 작업 폴더로 쓸 수 없다. `.git` 같은 점 폴더, 숨김 항목, 링크(심볼릭 링크, 정션)는 세지 않는다.
+
+폴더 창에 자동으로 열리지 않는 경우가 있다. Notepad++ 환경 설정에서 "폴더를 끌어다 놓으면 폴더 안의 파일을 모두 연다"를
+켜 둔 경우다. 이때는 채팅 패널에 안내가 나오고, **보기 > 폴더를 작업 영역으로**에서 직접 추가하면 된다.
+작업 폴더를 바꿔도 이전 폴더는 폴더 창에 남는다. 필요 없으면 폴더 창에서 직접 제거한다.
 
 원본에 있던 인쇄와 Outlook 메일 보내기는 없다. 원본의 설정(INI)은 가져오지 않는다.
 
@@ -78,8 +91,25 @@ Notepad++를 닫고 실행한다. `C:\Program Files` 아래에 설치하려면 �
 
 포터블 Notepad++에 플러그인을 넣고 실행해서 다음을 확인한 뒤 스스로 닫는다:
 플러그인 로드, 패널 안의 WebView2, 렌더링과 하이라이팅, 문서 이미지, 스크롤 동기화,
-HTML과 PDF 내보내기, "채팅 열기" 메뉴 항목 숨기기. 설치된 Notepad++는 건드리지 않는다
+HTML과 PDF 내보내기, AI 메뉴 항목 숨기기. 설치된 Notepad++는 건드리지 않는다
 (`doLocalConf.xml`이 없는 폴더는 거부한다).
+
+설정을 주면 채팅 패널까지 확인한다.
+
+```powershell
+# 작업 폴더가 있을 때: 채팅 패널이 문서 수를 보여준다 (경로의 \ 는 JSON이므로 \\ 로 쓴다)
+.\scripts\smoke-test.ps1 -NppDir <폴더> `
+    -SettingsJson '{"AiEnabled":true,"WorkFolder":"<저장소 경로>\\tests\\samples"}' `
+    -Expect 'Chat rendered: state=ok, scanning=False, documents=[1-9]'
+
+# 작업 폴더가 없어졌을 때
+.\scripts\smoke-test.ps1 -NppDir <폴더> `
+    -SettingsJson '{"AiEnabled":true,"WorkFolder":"C:\\no-such-folder\\x"}' -Expect 'Chat rendered: state=missing'
+```
+
+화면을 직접 보려면 환경 변수 `AIMDPP_SMOKE=1`, `AIMDPP_SMOKE_HOLD=1`을 주고 포터블 Notepad++를 `-multiInst`로 띄운다.
+확인이 끝나도 닫히지 않는다. `AIMDPP_SMOKE_COMMAND=chat.useCurrentFolder`를 더하면 그 명령까지 실행한다.
+포터블 Notepad++는 항상 `-multiInst`로 띄운다. 빼면 명령이 사용 중인 Notepad++ 창으로 넘어간다.
 
 ### 직접 눌러 봐야 하는 것
 
@@ -104,8 +134,27 @@ HTML과 PDF 내보내기, "채팅 열기" 메뉴 항목 숨기기. 설치된 Not
 - [ ] HTML로 클립보드에 복사한 뒤 Word나 메일에 붙이면 서식이 따라온다
 - [ ] 설정 창의 배치가 어긋나지 않고, 확인을 누르면 바로 반영된다 (테마, 사용자 CSS, 확장자 필터)
 - [ ] 확장자 필터에 `md`를 넣고 txt 파일을 열면 파일 이름과 확장자 목록이 있는 안내가 나온다
-- [ ] AI 기능 사용을 켜면 탭 바와 "채팅 열기" 메뉴가 나타나고, 끄면 사라진다
+- [ ] AI 기능 사용을 켜면 메뉴에 "채팅 열기/닫기"와 작업 폴더 명령 둘이 나타나고, 끄면 사라진다
 - [ ] Notepad++의 다크 모드를 바꾸면 미리보기 테마가 따라 바뀐다 (테마가 "Notepad++ 따라가기"일 때)
+
+**채팅 패널과 작업 폴더** (AI 기능 사용을 켠 상태. 아직 사람이 확인하지 않은 항목이다)
+
+- [ ] 미리보기와 채팅을 둘 다 열어 나란히 둔다. Notepad++를 껐다 켜면 둘 다 같은 자리에 돌아온다
+- [ ] 채팅을 연 채 끄고, `settings.json`에서 `AiEnabled`를 `false`로 바꾼 뒤 켠다. 채팅 패널도 안내 창도 뜨지 않고 메뉴에 채팅이 없다
+- [ ] 입력창에 한글을 넣는다. 조합 중인 글자가 깨지거나 두 번 들어가지 않는다 (조합 중 Enter 포함)
+- [ ] 입력창에서 Enter, Shift+Enter, Tab, 방향키, Backspace, Delete가 동작하고 에디터로 새지 않는다
+- [ ] 입력창에서 Ctrl+C / X / V / A / Z가 입력창에 적용되고 에디터의 문서는 바뀌지 않는다
+- [ ] 입력창에 포커스가 있을 때 Ctrl+S, Ctrl+N, F3이 어떻게 되는지 적어 둔다 (동작하지 않아도 결함은 아니다)
+- [ ] 패널을 클릭하면 포커스가 오고 에디터를 클릭하면 돌아간다. 패널을 떼어 띄운 상태에서도 같다
+- [ ] **작업 폴더 지정...**: 폴더 선택 창이 뜨고, 고르면 폴더 창에 뜨고 채팅 패널에 문서 수가 나온다
+- [ ] 드라이브 루트(`C:\`)를 고르면 이유와 함께 거절된다
+- [ ] 설정 창의 작업 폴더: "찾아보기"가 동작하고, 잘못된 경로로 확인을 누르면 창이 닫히지 않고 이유가 나온다
+- [ ] Notepad++를 껐다 켠다. 폴더 창에 작업 폴더가 그대로 있다
+- [ ] 작업 폴더의 이름을 탐색기에서 바꾼 뒤 채팅 패널을 닫았다 연다. "폴더를 찾을 수 없습니다"와 "다시 지정"이 나온다
+- [ ] OneDrive 안의 폴더를 작업 폴더로 지정한다. 문서 수가 0이 아니다
+- [ ] 채팅 패널을 오른쪽으로 옮겨 폭을 200px쯤으로 줄인다. 버튼과 글자가 겹치지 않는다
+- [ ] 다크 모드를 바꾸면 두 패널이 함께 바뀐다
+- [ ] 이전 버전의 `settings.json`(탭이 있던 때의 것)으로 시작한다. 설정이 유지되고 미리보기 패널이 원래 자리에 뜬다
 
 **환경**
 
@@ -120,20 +169,22 @@ HTML과 PDF 내보내기, "채팅 열기" 메뉴 항목 숨기기. 설치된 Not
 ```
 src/AIMarkdownPlusPlus.NppPlugin/   플러그인 (.NET Framework 4.8, x64)
   PluginEntry.cs, PluginRoot.cs     Notepad++ 진입점과 조립 지점
-  Infrastructure/                   Notepad++ 연동, WebView2 호스트, 메시지 라우터, 설정
-  Viewer/                           렌더링, 스크롤 동기화, 내보내기
-  Chat/                             2단계에서 채울 자리
-  assets/                           패널에 뜨는 웹 페이지 (HTML, CSS, JS, highlight.js)
-src/AIMarkdownPlusPlus.Core/        2단계의 AI 공급자가 들어갈 라이브러리
+  Infrastructure/                   Notepad++ 연동, WebView2 호스트, 패널, 메시지 라우터, 설정
+  Viewer/                           미리보기 패널: 렌더링, 스크롤 동기화, 내보내기
+  Chat/                             채팅 패널: 작업 폴더의 상태와 지정 흐름
+  assets/                           패널에 뜨는 웹 페이지 (index.html, chat.html, CSS, JS, highlight.js)
+src/AIMarkdownPlusPlus.Core/        작업 폴더의 경로 검사와 파일 세기. AI 공급자가 여기에 들어온다
 tests/                              단위 테스트와 샘플 문서
 build/                              배포 폴더 구성, 네이티브 export 처리
 scripts/                            install.ps1, smoke-test.ps1
 docs/                               계획과 설계 문서
 ```
 
-`Viewer`와 `Chat`은 서로를 참조하지 않고 Notepad++ 연동 코드도 직접 쓰지 않는다.
-이 규칙은 테스트(`ArchitectureTests`)가 검사한다. 자세한 내용은
-[설계 문서](docs/02-design/features/ai-markdown-plusplus.design.md)에 있다.
+`Viewer`와 `Chat`은 서로를 참조하지 않고 Notepad++ 연동 코드도 직접 쓰지 않는다. 각자 자기 패널과 메뉴 명령을 선언한다.
+"이 경로가 작업 폴더 안인가"는 `Core`의 `WorkspacePath` 한 곳에서만 판단한다.
+이 규칙들은 테스트(`ArchitectureTests`)가 검사한다. 자세한 내용은 설계 문서에 있다:
+[뷰어](docs/02-design/features/ai-markdown-plusplus.design.md),
+[채팅 패널과 작업 폴더](docs/02-design/features/ai-workspace-chat.design.md).
 
 ## 라이선스
 

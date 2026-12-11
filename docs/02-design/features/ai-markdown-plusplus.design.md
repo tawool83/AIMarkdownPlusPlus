@@ -9,6 +9,7 @@
 > **Status**: Draft
 > **Planning Doc**: [ai-markdown-plusplus.plan.md](../../01-plan/features/ai-markdown-plusplus.plan.md)
 > **범위**: Plan의 1단계(M0·M1, FR-01~FR-13). 2~4단계는 단계별 Design 문서를 따로 작성한다.
+> **이후 변경**: 패널 안의 탭 구조(미리보기/채팅 탭, `ActiveTab`, `app.config`, `app.tabChanged`)는 [ai-workspace-chat 설계](ai-workspace-chat.design.md)로 대체됐다. 해당 절에 표시해 두었다. 렌더링, 스크롤 동기화, 내보내기, 보안 규칙은 이 문서가 그대로 유효하다.
 
 ---
 
@@ -289,7 +290,7 @@ public sealed class PluginSettings
     public bool IncludeNewFiles { get; set; } = true;              // 저장 전 "new 1" 문서 포함
     public string CustomCss { get; set; } = "";
     public bool AllowRemoteImages { get; set; } = false;           // 문서의 http(s) 이미지를 요청할지
-    public string ActiveTab { get; set; } = "viewer";              // viewer | chat
+    public string ActiveTab { get; set; } = "viewer";              // viewer | chat   // 대체됨: 삭제 (ai-workspace-chat §3.3)
 
     // 내보내기
     public PdfOrientation PdfOrientation { get; set; } = PdfOrientation.Portrait;
@@ -356,7 +357,7 @@ public sealed class DocumentInfo
 |------|---------|------|
 | `app.init` | `{ theme, customCss, aiEnabled, activeTab, pluginName, version }` | `app.ready`에 대한 응답. 초기 상태 전체 |
 | `app.theme` | `{ theme, customCss }` | 테마나 사용자 CSS 변경. `theme`은 `light` 또는 `dark` |
-| `app.config` | `{ aiEnabled, activeTab }` | AI 토글 변경, 메뉴에서 탭 전환 |
+| `app.config` | `{ aiEnabled, activeTab }` | AI 토글 변경, 메뉴에서 탭 전환 **(대체됨: ai-workspace-chat 설계)** |
 | `viewer.render` | `{ html, seq, docKey, scroll, remoteImages }` | 본문 교체. `remoteImages`가 `true`가 아니면 http(s) 이미지의 주소를 빼고 대체 문구만 보여준다. `scroll`은 `viewer.scrollTo`의 payload와 같은 모양이고, 스크롤 동기화가 꺼져 있으면 `null`이다. `docKey`가 바뀌면 `scroll` 위치로 가고(없으면 맨 위), 같은 문서면 보던 위치를 지킨다 |
 | `viewer.notice` | `{ kind, text }` | 본문 대신 안내를 보여준다. `kind`는 `filtered`(확장자 필터 제외), `error` |
 | `viewer.scrollTo` | `{ line, ratio, lineCount }` | 스크롤 동기화. `line`은 에디터 맨 위의 문서 줄(0부터), `lineCount`는 문서의 줄 수 |
@@ -368,7 +369,7 @@ public sealed class DocumentInfo
 |------|---------|------|
 | `app.ready` | `{}` | 스크립트 로드 완료 |
 | `app.initialized` | `{ theme, aiEnabled, activeTab }` | `app.init`을 적용했다. 로그에 남기고, smoke test의 통과 기준으로 쓴다 |
-| `app.tabChanged` | `{ tab }` | 사용자가 탭을 눌렀다. 설정에 저장한다 |
+| `app.tabChanged` | `{ tab }` | 사용자가 탭을 눌렀다. 설정에 저장한다 **(대체됨: ai-workspace-chat 설계)** |
 | `app.error` | `{ message, source, line }` | `window.onerror`로 잡은 오류. 로그에 남긴다 |
 | `viewer.copyCode` | `{ blockId, code }` | 코드 원문 복사 요청 |
 | `viewer.openLink` | `{ href }` | 링크 클릭. `http`, `https`, `mailto`만 기본 브라우저로 연다. 문서 안의 `#앵커`는 웹에서 그 자리로 스크롤하고 호스트로 보내지 않는다 |
@@ -427,6 +428,8 @@ public sealed class DocumentInfo
 - 사용자 CSS는 `<style id="custom-css">`에 넣어 기본 테마 뒤에 적용한다.
 
 **탭과 AI 토글 (FR-03, FR-12)**
+
+> **대체됨 (2026-12-11)**: 탭은 없어졌다. 채팅은 별도 패널이다. 이 절의 탭, `ActiveTab`, `app.config`, `app.tabChanged`는 [ai-workspace-chat 설계](ai-workspace-chat.design.md) §3.3, §4.2, §5.1을 따른다.
 
 - 탭 바는 HTML 안에 있다. `aiEnabled`가 거짓이면 탭 바 전체를 숨긴다 (탭이 하나뿐이므로).
 - 1단계의 채팅 탭은 "준비 중" 문구만 보여준다.
@@ -585,7 +588,7 @@ public sealed class ModuleContext
 
 #### 도킹 패널: 미리보기 탭
 
-- [ ] 탭 바: "미리보기", "채팅" 두 탭. AI가 꺼져 있으면 탭 바 전체가 보이지 않는다
+- [ ] 탭 바: "미리보기", "채팅" 두 탭. AI가 꺼져 있으면 탭 바 전체가 보이지 않는다 **(대체됨: 탭 바가 없다. ai-workspace-chat §5.4)**
 - [ ] 본문 영역: 렌더링된 Markdown. 제목, 목록, 표, 인용, 링크, 이미지, 체크박스 목록
 - [ ] 코드 블록: 언어가 지정되면 하이라이팅 적용
 - [ ] 코드 블록: 언어 라벨 (언어가 지정된 경우만)
@@ -595,6 +598,8 @@ public sealed class ModuleContext
 - [ ] 테마: 라이트와 다크. Notepad++ 다크모드를 따라간다
 
 #### 도킹 패널: 채팅 탭 (1단계)
+
+> **대체됨 (2026-12-11)**: 탭은 없어졌다. 채팅은 별도 패널이다. 이 절의 탭, `ActiveTab`, `app.config`, `app.tabChanged`는 [ai-workspace-chat 설계](ai-workspace-chat.design.md) §3.3, §4.2, §5.1을 따른다.
 
 - [ ] "준비 중" 문구
 
@@ -742,8 +747,8 @@ JS는 1단계에서 자동 테스트를 두지 않는다. 로직을 C# 쪽에 �
 | 14 | 설정 | 테마 변경 | 즉시 반영 |
 | 15 | 설정 | 사용자 CSS 입력 | 즉시 반영 |
 | 16 | 설정 | 확장자 `md` 입력 후 txt 파일 열기 | 안내 화면 |
-| 17 | 설정 | AI 기능 사용 켜기 | 탭 바와 "채팅 열기" 메뉴가 나타남. 채팅 탭은 "준비 중" |
-| 18 | 설정 | AI 기능 사용 끄기 | 탭 바와 메뉴 항목이 사라짐 |
+| 17 | 설정 | AI 기능 사용 켜기 | 탭 바와 "채팅 열기" 메뉴가 나타남. 채팅 탭은 "준비 중" **(대체됨: ai-workspace-chat 설계)** |
+| 18 | 설정 | AI 기능 사용 끄기 | 탭 바와 메뉴 항목이 사라짐 **(대체됨: ai-workspace-chat 설계)** |
 | 19 | Notepad++ | 다크모드 전환 (테마가 "따라가기"일 때) | 뷰어 테마가 따라 바뀜 |
 
 ### 8.4 L3: 시나리오 확인
