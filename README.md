@@ -5,9 +5,8 @@ Notepad++ 안에서 Markdown을 미리 보고, 작업 폴더의 문서를 AI 채
 
 ![설명](data:image/jpeg;base64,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)
 
-현재 구현된 것은 뷰어, 별도 패널로 뜨는 채팅 화면, 작업 폴더 지정까지다.
-**AI와 대화하는 기능은 아직 없다.** 채팅 패널에는 입력창이 있지만 보내기 버튼은 꺼져 있다.
-AI 공급자 연결, 폴더 검색, 파일 작업은 [계획 문서](docs/01-plan/features/ai-workspace-chat.plan.md)의 다음 단계다.
+현재 구현된 것은 뷰어, 별도 패널로 뜨는 채팅 화면, 작업 폴더 지정, Claude와의 대화(답을 글자 그대로 보여주는 단계)까지다.
+답의 Markdown 표시, 대화 저장, 문서 첨부, 로컬 모델, 폴더 검색, 파일 작업은 [계획 문서](docs/01-plan/features/ai-workspace-chat.plan.md)의 다음 단계다.
 
 ## 기능
 
@@ -27,6 +26,17 @@ AI 공급자 연결, 폴더 검색, 파일 작업은 [계획 문서](docs/01-pla
 - 작업 폴더를 하나 지정한다. 메뉴의 **작업 폴더 지정...**, **현재 문서의 폴더를 작업 폴더로**, 또는 채팅 패널의 버튼으로 정한다. 자주 바뀌는 값이라 설정 창에는 두지 않는다.
 - 지정한 폴더는 Notepad++의 "폴더를 작업 영역으로" 창에 열리고, 채팅 패널에 폴더 이름과 문서 수(md, markdown, txt)가 나온다.
 - 드라이브 전체, 사용자 폴더 전체, 네트워크 경로는 작업 폴더로 쓸 수 없다. `.git` 같은 점 폴더, 숨김 항목, 링크(심볼릭 링크, 정션)는 세지 않는다.
+- 설정 창의 AI 탭에서 공급자(Claude), 모델, API 키를 넣으면 채팅 패널에서 Claude에게 묻고 답이 흘러나오는 것을 본다.
+  받는 중에는 [중단]으로 멈출 수 있고, 실패한 답에는 [다시 시도]가 붙는다. 대화는 아직 저장하지 않는다(Notepad++를 끄면 사라진다).
+- 처음 보낼 때 "내용이 api.anthropic.com으로 전송된다"는 확인 창이 한 번 뜬다. 거절하면 아무것도 보내지 않는다.
+
+**API 키와 보안**
+
+- 키는 Windows DPAPI(현재 사용자)로 암호화해 `settings.json`에 저장한다. 다른 PC나 다른 Windows 계정에서는 풀리지 않으므로
+  설정 폴더를 옮기면 키를 다시 넣어야 한다. 같은 계정으로 도는 다른 프로그램은 풀 수 있다.
+- 설정 창은 저장된 키를 다시 보여주지 않는다. 바꾸려면 새 키를 넣고, 지우려면 [지우기]를 누른다.
+- 키는 로그, 채팅 화면, 오류 글 어디에도 남지 않는다. 그래도 `settings.json`은 남에게 주지 않는다.
+- AI 호출은 플러그인(C#)이 직접 한다. 채팅 패널의 웹 페이지는 네트워크에 나가지 않는다.
 
 폴더 창에 자동으로 열리지 않는 경우가 있다. Notepad++ 환경 설정에서 "폴더를 끌어다 놓으면 폴더 안의 파일을 모두 연다"를
 켜 둔 경우다. 이때는 채팅 패널에 안내가 나오고, **보기 > 폴더를 작업 영역으로**에서 직접 추가하면 된다.
@@ -109,6 +119,19 @@ HTML과 PDF 내보내기, AI 메뉴 항목 숨기기. 설치된 Notepad++는 건
     -SettingsJson '{"AiEnabled":true,"WorkFolder":"C:\\no-such-folder\\x"}' -Expect 'Chat rendered: state=missing'
 ```
 
+대화는 환경 변수 `AIMDPP_SMOKE_AI`로 확인한다. 실제 키는 쓰지 않는다.
+
+```powershell
+# 네트워크 없이, 정해진 글을 흘려보내는 가짜 공급자로 질문 하나를 보내고 답이 끝까지 오는지 본다
+$env:AIMDPP_SMOKE_AI = 'fake'
+.\scripts\smoke-test.ps1 -NppDir <폴더> -SettingsJson '{"AiEnabled":true}' -Expect 'Smoke chat: mode=fake, turns=2, last=completed'
+
+# 틀린 키로 실제 Claude 서버를 한 번 부른다 (Notepad++ 안에서의 TLS 연결과 401 처리 확인. 인터넷 필요)
+$env:AIMDPP_SMOKE_AI = 'badkey'
+.\scripts\smoke-test.ps1 -NppDir <폴더> -SettingsJson '{"AiEnabled":true}' -Expect 'Smoke chat: mode=badkey, turns=2, last=error'
+Remove-Item Env:AIMDPP_SMOKE_AI
+```
+
 화면을 직접 보려면 환경 변수 `AIMDPP_SMOKE=1`, `AIMDPP_SMOKE_HOLD=1`을 주고 포터블 Notepad++를 `-multiInst`로 띄운다.
 확인이 끝나도 닫히지 않는다. `AIMDPP_SMOKE_COMMAND=chat.useCurrentFolder`를 더하면 그 명령까지 실행한다.
 포터블 Notepad++는 항상 `-multiInst`로 띄운다. 빼면 명령이 사용 중인 Notepad++ 창으로 넘어간다.
@@ -160,6 +183,18 @@ HTML과 PDF 내보내기, AI 메뉴 항목 숨기기. 설치된 Notepad++는 건
 - [x] 다크 모드를 바꾸면 두 패널이 함께 바뀐다
 - [x] 이전 버전의 `settings.json`(탭이 있던 때의 것)으로 시작한다. 설정이 유지되고 미리보기 패널이 원래 자리에 뜬다
 
+**Claude와 대화** (설정 창에 실제 API 키를 넣고 한다. 아직 사람이 확인하지 않은 항목이다)
+
+- [ ] 키와 공급자를 넣기 전에는 채팅 패널에 "AI 공급자를 설정해 주세요"/"API 키를 입력해 주세요"와 [설정 열기]가 나오고 입력창이 꺼져 있다
+- [ ] 처음 보낼 때 전송 확인 창이 뜬다. "아니요"면 질문이 입력창에 남고, "예"면 다음부터 묻지 않는다
+- [ ] 짧은 질문에 답이 조금씩 흘러나온다. 한글 질문과 답이 깨지지 않는다
+- [ ] 긴 답을 받는 중에 [중단]을 누르면 받은 데까지 남고 "중단됨"과 [다시 시도]가 나온다
+- [ ] 이어서 묻는 질문이 앞의 대화를 기억한다 (예: "방금 답을 한 줄로 줄여 줘")
+- [ ] 키를 틀리게 바꾸면 "API 키가 올바르지 않습니다"가 나온다. 모델 이름을 틀리게 바꾸면 "모델을 찾을 수 없습니다"가 나온다
+- [ ] 네트워크를 끊고 보내면 연결 오류가 나오고, 다시 연결한 뒤 [다시 시도]가 된다
+- [ ] 설정 창을 다시 열면 키 칸이 비어 있고 "저장됨"이 보인다. `settings.json`과 `plugin.log`에 키가 평문으로 없다
+- [ ] [새 대화]를 누르면 말풍선이 모두 사라진다
+
 **환경**
 
 - [x] 원본 MarkdownViewer++와 함께 설치하고 두 패널을 모두 연다
@@ -175,9 +210,9 @@ src/AIMarkdownPlusPlus.NppPlugin/   플러그인 (.NET Framework 4.8, x64)
   PluginEntry.cs, PluginRoot.cs     Notepad++ 진입점과 조립 지점
   Infrastructure/                   Notepad++ 연동, WebView2 호스트, 패널, 메시지 라우터, 설정
   Viewer/                           미리보기 패널: 렌더링, 스크롤 동기화, 내보내기
-  Chat/                             채팅 패널: 작업 폴더의 상태와 지정 흐름
+  Chat/                             채팅 패널: 작업 폴더의 상태와 지정 흐름, 대화 진행(ChatController)
   assets/                           패널에 뜨는 웹 페이지 (index.html, chat.html, CSS, JS, highlight.js)
-src/AIMarkdownPlusPlus.Core/        작업 폴더의 경로 검사와 파일 세기. AI 공급자가 여기에 들어온다
+src/AIMarkdownPlusPlus.Core/        작업 폴더의 경로 검사와 파일 세기, AI 공급자(Providers/: Claude HTTP 호출, SSE 읽기)
 tests/                              단위 테스트와 샘플 문서
 build/                              배포 폴더 구성, 네이티브 export 처리
 scripts/                            install.ps1, smoke-test.ps1
@@ -186,6 +221,7 @@ docs/                               계획과 설계 문서
 
 `Viewer`와 `Chat`은 서로를 참조하지 않고 Notepad++ 연동 코드도 직접 쓰지 않는다. 각자 자기 패널과 메뉴 명령을 선언한다.
 "이 경로가 작업 폴더 안인가"는 `Core`의 `WorkspacePath` 한 곳에서만 판단한다.
+네트워크 호출은 `Core/Providers`에서만, 키 암호화는 `SecretProtector`에서만 한다.
 이 규칙들은 테스트(`ArchitectureTests`)가 검사한다. 자세한 내용은 설계 문서에 있다:
 [뷰어](docs/02-design/features/ai-markdown-plusplus.design.md),
 [채팅 패널과 작업 폴더](docs/02-design/features/ai-workspace-chat.design.md).

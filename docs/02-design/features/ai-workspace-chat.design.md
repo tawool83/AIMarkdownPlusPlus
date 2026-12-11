@@ -1100,9 +1100,9 @@ anthropic-beta: server-side-fallback-2026-07-01        (아래 조건일 때만)
 | `OpenAiBaseUrl` | `"http://localhost:11434/v1"` | |
 | `OpenAiModel` | `""` | |
 | `ProtectedKeys` | `{}` | `{ "claude": "<base64 암호문>", "openai-compatible": "..." }` |
-| `AiNoticeAccepted` | `[]` | 고지를 확인한 대상(`"claude"`, 또는 OpenAI 호환의 호스트 이름) |
+| `AiNoticeAccepted` | `[]` | 고지를 확인한 대상의 호스트 이름(Claude는 `"api.anthropic.com"`) |
 
-- 키는 `ProtectedData.Protect(…, DataProtectionScope.CurrentUser)`로 암호화해 저장한다. 다른 PC나 다른 Windows 계정에서는 풀리지 않는다. 풀지 못하면 "키를 다시 입력해 주세요"로 안내하고 설정에서 그 키를 비운다.
+- 키는 `ProtectedData.Protect(…, DataProtectionScope.CurrentUser)`로 암호화해 저장한다. 다른 PC나 다른 Windows 계정에서는 풀리지 않는다. 풀지 못하면 채팅 패널이 `bad-key`로 "키를 다시 입력해 주세요"를 안내한다. 저장된 값은 저절로 지우지 않는다(원래 PC로 돌아가면 다시 풀린다). 새 키를 넣거나 [지우기]를 누르면 바뀐다.
 - 설정 창의 키 칸은 저장된 키를 보여주지 않는다. 저장돼 있으면 "저장됨 (바꾸려면 새로 입력)"이라고만 보이고, 새로 입력한 값이 있을 때만 바꾼다. [지우기] 버튼을 둔다.
 - 키는 로그, 웹 메시지, 예외 메시지, 대화 기록 어디에도 넣지 않는다. 평문 키는 요청을 만드는 순간에만 풀어 쓴다.
 - 설정 창 AI 쪽: 공급자 고르기, 키, 모델(목록 + 직접 입력), [모델 목록 불러오기], 엔드포인트(OpenAI 호환만), [연결 확인].
@@ -1169,7 +1169,7 @@ anthropic-beta: server-side-fallback-2026-07-01        (아래 조건일 때만)
 
 | type | 방향 | payload | 뜻 |
 |------|:----:|---------|----|
-| `chat.state` | 호스트→웹 | `{ ready, reason, provider, model, busy }` | 대화할 수 있는가. `reason`: `no-provider`, `no-key`, `no-model` |
+| `chat.state` | 호스트→웹 | `{ ready, reason, provider, model, busy }` | 대화할 수 있는가. `reason`: `no-provider`, `no-key`, `bad-key`, `no-model` |
 | `chat.conversation` | 호스트→웹 | `{ id, title, turns: [{ id, role, html, attachments, state, error }] }` | 대화 한 건 전체. 패널을 열 때, 대화를 바꿀 때 |
 | `chat.conversations` | 호스트→웹 | `{ items: [{ id, title, updatedAt }], currentId }` | 대화 목록 |
 | `chat.turn` | 호스트→웹 | `{ id, role, html, attachments, state }` | 턴 하나가 생겼다 |
@@ -1185,7 +1185,9 @@ anthropic-beta: server-side-fallback-2026-07-01        (아래 조건일 때만)
 | `chat.code` | 웹→호스트 | `{ turnId, blockIndex, mode }` | `copy`, `insert`, `replace` |
 | `chat.openSettings` | 웹→호스트 | `{}` | 설정 창 열기 |
 
-기존의 `chat.workspace`, `chat.notice`, `chat.pickWorkspace`, `chat.revealWorkspace`, `chat.rendered`는 그대로다. `chat.rendered`에 `turns`(턴 수)와 `busy`를 더한다.
+기존의 `chat.workspace`, `chat.notice`, `chat.pickWorkspace`, `chat.revealWorkspace`, `chat.rendered`는 그대로다. `chat.rendered`에 `ready`, `busy`, `turns`(턴 수), `lastState`(마지막 말풍선의 상태), `lastChars`(그 글자 수)를 더한다. 대화 내용은 싣지 않는다.
+
+module-5에서는 답을 글자 그대로 보이므로 `html` 자리에 `text`를 보낸다. `chat.done`의 `retryable`은 아직 없다(웹은 오류, 중단, 거절이면 [다시 시도]를 보인다). `chat.conversation`에는 `turns`만 있다. 나머지는 module-6, module-7에서 맞춘다.
 
 웹에서 오는 메시지에는 경로도, 에디터에 넣을 글도 없다. 질문 글(`chat.send.text`)만 사용자 입력이다.
 
@@ -1263,7 +1265,7 @@ anthropic-beta: server-side-fallback-2026-07-01        (아래 조건일 때만)
 
 공급자 테스트는 실제 API를 부르지 않는다. `HttpMessageHandler`를 바꿔 끼운 가짜와 녹화한 응답 파일을 쓴다.
 
-**스모크 (L2)**: `AIMDPP_SMOKE_AI=fake`이면 `ProviderFactory`가 정해진 글을 조각내 흘려보내는 가짜 공급자를 준다. 검사기는 질문을 하나 보내고 `chat.rendered`의 턴 수와 끝난 상태를 확인한다. 이때 검사기가 결과를 기다리도록 고친다(지금은 명령 직후 끝난다).
+**스모크 (L2)**: `AIMDPP_SMOKE=1`일 때만 `AIMDPP_SMOKE_AI`를 읽는다. `badkey`이면 틀린 키로 실제 서버를 한 번 불러 TLS 연결과 401 처리를 확인한다(사람이 돌릴 때만. 고지는 건너뛴다). `AIMDPP_SMOKE_AI=fake`이면 `ProviderFactory`가 정해진 글을 조각내 흘려보내는 가짜 공급자를 준다. 검사기는 질문을 하나 보내고 `chat.rendered`의 턴 수와 끝난 상태를 확인한다. 이때 검사기가 결과를 기다리도록 고친다(지금은 명령 직후 끝난다).
 
 **사람이 하는 확인**: 실제 Claude API로 질문과 답, 긴 답의 스트리밍과 중단, 잘못된 키, 네트워크를 끊었을 때, 한글 입력, 코드 삽입 뒤 Ctrl+Z, Notepad++를 다시 켠 뒤 대화가 이어지는지.
 
@@ -1279,6 +1281,15 @@ anthropic-beta: server-side-fallback-2026-07-01        (아래 조건일 때만)
 | module-10 | README, 수동 확인 목록, 설계 문서 정리 | | |
 
 module-5가 가장 크다. 끝나면 실제 키로 사람이 한 번 확인한 뒤 다음으로 간다.
+
+**module-5 결과 (2026-12-11)**
+
+- Core: `ChatModels`(계약), `ProviderException`, `SseReader`(`SseParser`), `HttpSender`, `ClaudeProvider`. Core가 Newtonsoft.Json을 쓴다(플러그인과 같은 13.0.4). 네트워크는 `HttpSender`에서만 나간다.
+- 플러그인: `SecretProtector`, 설정 스키마 3, 설정 창 AI 탭(공급자, 모델, 키, [지우기]), `IAppCommands`(채팅 패널의 [설정 열기]), `Chat/ChatSession`, `ChatText`(시스템 프롬프트, 고지, 오류 안내), `ProviderFactory`(가짜 공급자 `SmokeProvider` 포함), `ChatController`, 채팅 화면(말풍선, 상태 줄과 [설정 열기], [새 대화], 보내기↔[중단], [다시 시도]).
+- `ChatContextBuilder`는 따로 두지 않았다. 지금은 고정 시스템 프롬프트와 `ChatSession.BuildHistory`가 전부다. 첨부가 들어오는 module-8에서 만든다.
+- 미룬 것: [이어서](`chat.continue`)와 Markdown 표시는 module-6, 모델 목록(`ListModelsAsync`)과 [연결 확인]은 module-9. `max-tokens`로 끊긴 답은 지금 "답변이 길어 중간에 끊겼습니다"만 보인다.
+- 테스트: 275 → 359. C1~C6, C8, C9, C11, C12, C16, C17. C16은 가짜 서버를 낀 `ClaudeProvider`로 대화 두 번(성공, 401) 뒤 웹 메시지, 요청 본문, 설정 파일, 대화에 평문 키가 없는지 본다.
+- 스모크: 기본, `AiEnabled:true` + `AIMDPP_SMOKE_AI=fake`(질문 → 스트리밍 → `completed`), `badkey`(Notepad++ 안에서 실제 서버와 TLS 연결, 401 → `Auth`, `request_id` 기록) 모두 통과. 실제 키로 하는 확인은 사용자가 설정 창에 키를 넣고 한다.
 
 ### 14.16 열린 항목
 
@@ -1303,3 +1314,4 @@ module-5가 가장 크다. 끝나면 실제 키로 사람이 한 번 확인한 �
 | 0.5 | 2026-12-11 | module-4: README와 1단계 설계 문서 정리, module-4 결과 | tawool83 |
 | 0.6 | 2026-12-11 | 사용자 결정: 설정 창에서 작업 폴더 칸을 뺐다(자주 바뀌는 값이다). 지정은 메뉴 둘과 채팅 패널의 버튼으로만 한다. 값은 지금처럼 `settings.json`의 `WorkFolder`에 저장한다. 이 문서의 §3.3, §5.1에서 설정 창의 작업 폴더 칸과 "찾아보기", 설정 창 경로 검사를 다루는 부분은 더 이상 맞지 않는다 | tawool83 |
 | 0.7 | 2026-12-11 | C 단계 상세 설계 추가 (§14, module-5 ~ module-10). Claude는 HTTP 직접 호출, 시험 대상은 Claude API | tawool83 |
+| 0.8 | 2026-12-11 | module-5 구현 반영: 풀 수 없는 키는 지우지 않고 `bad-key`로 안내, 고지 기록은 호스트 이름, module-5의 메시지 모양(`text`), 스모크 `badkey`, module-5 결과 | tawool83 |
