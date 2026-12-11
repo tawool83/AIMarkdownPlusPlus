@@ -848,6 +848,8 @@ public sealed class ModuleContext
 
 ### 12.1 C. AI 공급자와 채팅
 
+> **§14의 상세 설계로 대체됐다.** 아래는 처음의 개요다. 달라진 점: Claude는 공식 SDK 대신 HTTP로 직접 부르기로 확정했고, 화면 갱신 간격, 메시지 이름, 파일 배치가 §14에서 바뀌었다.
+
 ```
 Core/Providers/
 ├─ IAiProvider            StreamAsync(ChatRequest, CancellationToken) → IAsyncEnumerable 대신
@@ -931,6 +933,365 @@ Core/Tasks/
 
 ---
 
+## 14. C 단계 상세 설계: AI 공급자와 채팅
+
+§12.1의 개요를 대체한다. 범위는 계획의 FR-08 ~ FR-16, FR-30, SC-03이다.
+
+### 14.1 착수 때 정한 것 (2026-12-11)
+
+| 항목 | 결정 | 근거 |
+|------|------|------|
+| 실제로 연결해 시험할 AI | Claude API | 사용자 결정. 이 PC에 Ollama, LM Studio가 없다 |
+| Claude 호출 방식 | `HttpClient`로 `/v1/messages`를 직접 부른다. 공식 SDK는 쓰지 않는다 | 사용자 결정. 공식 C# SDK(Anthropic 13.20.0)를 .NET Framework 4.8에서 시험했다. 바인딩 리디렉션이 없으면 `System.Text.Json`을 로드하지 못했고(FileLoadException), 버전을 무시하고 DLL을 찾아 주는 처리를 넣으면 동작했다(401 응답까지 확인). DLL 15개, 약 16MB가 늘고 같은 프로세스의 다른 .NET 플러그인과 공용 DLL 버전이 부딪힐 수 있다 |
+| OpenAI 호환 공급자 | 구현하되 가짜 서버로만 시험한다. 실제 연결 확인은 Ollama를 설치한 뒤 사람이 한다 | 시험할 서버가 없다 |
+| 기본 모델 | `claude-opus-5-5`. 설정에서 바꾼다 | 모델 목록은 `/v1/models`에서 받아 온다. ID를 코드에 늘어놓지 않는다 |
+| 회사의 외부 AI 정책 | 미확인인 채로 시작한다 | 처음 보낼 때 무엇이 나가는지 고지하고 확인을 받는다(§14.8). 회사 문서를 보낼지는 사용자가 판단한다 |
+| 구현 순서 | 전체를 설계하고 module-5 ~ module-10으로 나눈다 | 사용자 결정 |
+
+**직접 호출의 대가**: 스트리밍 해석, 오류 분류, 재시도를 직접 만들고, API가 바뀌면 코드를 고쳐야 한다. 요청과 응답의 형식은 구현할 때 공식 문서를 다시 확인한다(§14.4의 형식은 2026-12-11에 확인한 것이다).
+
+### 14.2 구조
+
+```
+Core/Providers/                       (netstandard2.0)
+├─ IAiProvider                StreamAsync, ListModelsAsync
+├─ ChatRequest, ChatTurn, ChatResult, ModelInfo, StopKind
+├─ IChatStreamSink            OnText(string), OnThinking(bool)
+├─ ProviderException          Kind(Auth, Billing, RateLimit, Overloaded, ModelNotFound, TooLarge,
+│                             InvalidRequest, Network, Timeout, Server, Protocol) + 서버가 준 request_id
+├─ SseReader                  Stream → (event, data). 줄 단위 해석기
+├─ HttpSender                 HttpClient 하나. 첫 응답 전 재시도, 취소, 시간 제한
+├─ ClaudeProvider             POST {base}/v1/messages (SSE), GET {base}/v1/models
+└─ OpenAiCompatibleProvider   POST {base}/chat/completions (SSE), GET {base}/models
+
+NppPlugin/Infrastructure/
+├─ Markdown/MarkdownRenderer  Viewer에서 옮긴다. Viewer와 Chat이 함께 쓴다
+└─ Settings/SecretProtector   DPAPI(CurrentUser). 평문 ↔ 암호문(base64)
+
+NppPlugin/Chat/
+├─ ChatController             웹 메시지 처리, 공급자 선택, 요청 한 건의 진행과 취소
+├─ ChatSession                대화 한 건: 턴 목록, 제목, 공급자와 모델
+├─ ChatHistoryStore           chats\{폴더 키}\{대화 ID}.json
+├─ ChatContextBuilder         현재 문서, 선택 영역을 질문에 붙인다. 시스템 프롬프트
+├─ ChatRenderer               답변 Markdown → HTML, 코드 블록 목록
+└─ ProviderFactory            설정 → IAiProvider. smoke test에서는 가짜 공급자
+
+assets/js/
+├─ content.js                 viewer.js에서 떼어 낸다: 본문 정리(link/meta/base 제거), 코드 블록 처리
+├─ chat.js                    메시지 목록, 입력, 중단, 대화 목록
+└─ viewer.js                  content.js를 쓴다
+```
+
+**의존 규칙의 변경**
+
+| 규칙 | 지금 | 바꾼 뒤 | 이유 |
+|------|------|---------|------|
+| Core → Newtonsoft.Json | 금지 (§9.2) | 허용 | 공급자가 JSON을 만들고 읽는다. 플러그인이 이미 싣고 있는 DLL이다 |
+| `HttpClient`를 쓰는 곳 | 규칙 없음 | `Core/Providers`만 | 네트워크로 나가는 곳을 한 곳으로 묶는다. 테스트로 강제한다 |
+| DPAPI를 쓰는 곳 | 규칙 없음 | `SecretProtector`만 | 키를 다루는 곳을 한 곳으로 묶는다 |
+| Chat → Viewer | 금지 | 금지 (유지) | 그래서 `MarkdownRenderer`를 Infrastructure로 옮긴다 |
+
+Core의 형식을 쓰는 코드는 지금처럼 `NoInlining` 메서드에 가둔다. Core DLL이 없어도 미리보기는 떠야 한다.
+
+### 14.3 공급자 계약
+
+```csharp
+public interface IAiProvider
+{
+    string Name { get; }                       // "claude", "openai-compatible"
+    Task<ChatResult> StreamAsync(ChatRequest request, IChatStreamSink sink, CancellationToken cancellation);
+    Task<IReadOnlyList<ModelInfo>> ListModelsAsync(CancellationToken cancellation);
+}
+
+public sealed class ChatRequest { string Model; string System; IReadOnlyList<ChatTurn> Turns; int MaxTokens; }
+public sealed class ChatTurn   { ChatRole Role; string Text; string Provider; JArray Raw; }
+public sealed class ChatResult { StopKind Stop; string Text; JArray Raw; string Model; long InputTokens; long OutputTokens; string RequestId; }
+public enum StopKind { Completed, MaxTokens, Refused, Cancelled }
+```
+
+- `Raw`는 공급자가 돌려준 assistant 메시지의 내용 블록 그대로다. 같은 공급자로 이어 갈 때는 `Raw`를 고치지 않고 그대로 다시 보낸다. 다른 공급자로 이어 갈 때는 `Text`만 보낸다.
+- 스트림의 조각은 `sink`로, 끝난 결과는 반환값으로 준다. `sink`는 백그라운드 스레드에서 불린다.
+- 취소는 `OperationCanceledException`으로 끝난다. 실패는 `ProviderException`으로 끝난다. 그 밖의 예외를 밖으로 내지 않는다.
+- `IAsyncEnumerable`은 쓰지 않는다(netstandard2.0에서 추가 DLL이 필요하다).
+
+### 14.4 Claude 공급자
+
+**요청**
+
+```
+POST https://api.anthropic.com/v1/messages
+content-type: application/json
+x-api-key: {키}
+anthropic-version: 2026-10-21
+anthropic-beta: server-side-fallback-2026-07-01        (아래 조건일 때만)
+
+{ "model": "...", "max_tokens": 64000, "stream": true,
+  "system": "...",
+  "cache_control": { "type": "ephemeral" },
+  "fallbacks": "default",                              (아래 조건일 때만)
+  "messages": [ { "role": "user", "content": "..." },
+                { "role": "assistant", "content": [ ...Raw 그대로... ] }, ... ] }
+```
+
+| 항목 | 정한 것 | 이유 |
+|------|---------|------|
+| `thinking` | 보내지 않는다 | 지금의 모델들은 보내지 않으면 스스로 조절한다. 값을 정해 보내면 모델에 따라 400이 난다(끄기를 거부하는 모델, 예산 방식을 거부하는 모델이 섞여 있다) |
+| `temperature`, `top_p`, `top_k` | 보내지 않는다 | 이 API 버전에서 400이다 |
+| `output_config.effort` | 처음에는 보내지 않는다(모델 기본값) | 설정 항목으로 여는 것은 써 본 뒤에 정한다 |
+| `max_tokens` | 64000 | 스트리밍이라 시간 제한 걱정이 없다. 낮게 잡으면 답이 중간에 끊긴다 |
+| `cache_control` | 최상위에 둔다 | 대화가 뒤에 덧붙기만 하므로 앞부분이 캐시된다. 그래서 시스템 프롬프트에 시각처럼 매번 바뀌는 값을 넣지 않는다 |
+| `fallbacks` | 모델 ID가 `claude-fable-5-1`, `claude-fable-5-2`, `claude-opus-5`, `claude-opus-5-5`, `claude-sonnet-5-5`일 때만 `"default"`와 beta 헤더를 보낸다 | 이 모델들은 안전 분류기가 요청을 거절할 수 있다. 켜 두면 같은 호출 안에서 다른 모델이 이어받는다. 다른 모델에 보내면 400이 날 수 있어 목록으로 한정한다. 목록은 `ClaudeProvider` 한 곳에 둔다 |
+| 대화 이력 | assistant 턴은 받은 내용 블록을 그대로 다시 보낸다(thinking 블록 포함). 지나간 턴을 고치거나 지우지 않는다 | 생각 블록은 그것을 만든 대화에서만 유효하다. 이력을 고치면 400이 나거나 블록이 버려진다 |
+| 끝나지 않은 답 | 취소됐거나 오류로 끊긴 답은 화면과 기록에는 남기되 다음 요청의 이력에는 넣지 않는다. 그 턴의 질문도 함께 뺀다 | 반쯤 받은 블록을 다시 보내면 이력 검사에 걸린다 |
+
+**응답 (SSE)**
+
+| 이벤트 | 처리 |
+|--------|------|
+| `message_start` | 모델, 입력 토큰 수, 메시지 ID를 적는다 |
+| `content_block_start` | 블록을 받은 그대로 `index`에 둔다. `thinking`이면 `sink.OnThinking(true)` |
+| `content_block_delta` | `text_delta` → 그 블록의 `text`에 붙이고 `sink.OnText`. `thinking_delta` → `thinking`에 붙인다. `signature_delta` → `signature`를 넣는다. `input_json_delta` → 조각을 모아 둔다(E 단계에서 쓴다). 모르는 종류는 무시하고 로그에 종류 이름만 남긴다 |
+| `content_block_stop` | `thinking`이었으면 `sink.OnThinking(false)` |
+| `message_delta` | `stop_reason`, 출력 토큰 수 |
+| `message_stop` | 끝 |
+| `ping` | 무시. 마지막으로 받은 시각만 갱신한다 |
+| `error` | `ProviderException`. 종류는 `error.type`으로 정한다(스트림 안의 오류는 HTTP 상태가 200이다) |
+
+`stop_reason`: `end_turn`·`stop_sequence` → `Completed`, `max_tokens` → `MaxTokens`, `refusal` → `Refused`. 그 밖의 값은 `Completed`로 보고 로그에 값을 남긴다. **`refusal`이면 내용을 읽기 전에 먼저 확인한다.**
+
+**모델 목록**: `GET /v1/models`. `id`, `display_name`을 쓴다. 여러 쪽이면 끝까지 받는다.
+
+**오류 분류** (HTTP 상태 또는 `error.type`)
+
+| 상태 / type | Kind | 사용자에게 보이는 말 | 재시도 |
+|-------------|------|----------------------|:------:|
+| 401 `authentication_error` | Auth | API 키가 올바르지 않습니다. 설정에서 확인해 주세요 | 안 함 |
+| 402 `billing_error` | Billing | 결제 또는 크레딧 문제로 요청이 거절됐습니다 | 안 함 |
+| 403 `permission_error` | Auth | 이 키로는 이 모델이나 기능을 쓸 수 없습니다 | 안 함 |
+| 404 `not_found_error` | ModelNotFound | 모델을 찾을 수 없습니다. 설정에서 모델을 다시 골라 주세요 | 안 함 |
+| 413 `request_too_large` | TooLarge | 보내는 내용이 너무 큽니다. 첨부를 줄이거나 새 대화를 시작해 주세요 | 안 함 |
+| 400 `invalid_request_error` | InvalidRequest | 요청이 거절됐습니다 + 서버 메시지 | 안 함 |
+| 429 `rate_limit_error` | RateLimit | 요청이 너무 많습니다. 잠시 뒤 다시 시도해 주세요 (월 한도면 그렇게 적는다) | 함 |
+| 500, 504 | Server | AI 서비스에 문제가 있습니다 | 함 |
+| 529 `overloaded_error` | Overloaded | AI 서비스가 혼잡합니다 | 함 |
+| 연결 실패, DNS, TLS | Network | 서버에 연결하지 못했습니다. 네트워크와 프록시를 확인해 주세요 | 함 |
+
+- 재시도는 **첫 응답 바이트를 받기 전**에만, 최대 2번 한다. 간격은 `retry-after` 헤더가 있으면 그 값, 없으면 1초, 3초다. 스트림이 시작된 뒤의 실패는 재시도하지 않는다(받은 데까지 보여주고 [다시 시도]를 둔다).
+- 시간 제한: 연결과 첫 응답까지 60초. 스트림 중에는 이벤트(`ping` 포함)가 120초 동안 없으면 `Timeout`. 전체 시간에는 제한을 두지 않는다(긴 답은 몇 분이 걸릴 수 있다).
+- 프록시는 시스템 설정을 따른다.
+
+### 14.5 OpenAI 호환 공급자
+
+- `POST {baseUrl}/chat/completions`, `{ model, messages, stream: true }`. `baseUrl`은 `/v1`까지 포함해 설정에 적는다(Ollama `http://localhost:11434/v1`, LM Studio `http://localhost:1234/v1`, OpenAI `https://api.openai.com/v1`).
+- 키가 있으면 `Authorization: Bearer`. 없으면 헤더를 보내지 않는다(로컬 서버).
+- 응답은 `data: {...}` 줄의 `choices[0].delta.content`를 이어 붙이고 `data: [DONE]`에서 끝난다. `finish_reason`: `length` → `MaxTokens`, 그 밖 → `Completed`.
+- 모델 목록은 `GET {baseUrl}/models`의 `data[].id`.
+- `Raw`는 쓰지 않는다. 이력은 `Text`만 보낸다.
+- Ollama 감지(FR-12): 설정 창의 [연결 확인]이 모델 목록을 불러 본다. 연결이 거부되면 "Ollama가 실행 중이 아닌 것 같습니다"를 보여준다. 자동으로 주기적으로 찔러 보지 않는다.
+
+### 14.6 설정과 API 키
+
+`settings.json` (스키마 버전 3)
+
+| 설정 | 기본값 | 비고 |
+|------|--------|------|
+| `AiProvider` | `""` (고르지 않음) | `"claude"`, `"openai-compatible"` |
+| `ClaudeModel` | `"claude-opus-5-5"` | |
+| `OpenAiBaseUrl` | `"http://localhost:11434/v1"` | |
+| `OpenAiModel` | `""` | |
+| `ProtectedKeys` | `{}` | `{ "claude": "<base64 암호문>", "openai-compatible": "..." }` |
+| `AiNoticeAccepted` | `[]` | 고지를 확인한 대상(`"claude"`, 또는 OpenAI 호환의 호스트 이름) |
+
+- 키는 `ProtectedData.Protect(…, DataProtectionScope.CurrentUser)`로 암호화해 저장한다. 다른 PC나 다른 Windows 계정에서는 풀리지 않는다. 풀지 못하면 "키를 다시 입력해 주세요"로 안내하고 설정에서 그 키를 비운다.
+- 설정 창의 키 칸은 저장된 키를 보여주지 않는다. 저장돼 있으면 "저장됨 (바꾸려면 새로 입력)"이라고만 보이고, 새로 입력한 값이 있을 때만 바꾼다. [지우기] 버튼을 둔다.
+- 키는 로그, 웹 메시지, 예외 메시지, 대화 기록 어디에도 넣지 않는다. 평문 키는 요청을 만드는 순간에만 풀어 쓴다.
+- 설정 창 AI 쪽: 공급자 고르기, 키, 모델(목록 + 직접 입력), [모델 목록 불러오기], 엔드포인트(OpenAI 호환만), [연결 확인].
+- 설정 파일을 직접 열면 암호문이 보인다. README에 "이 파일을 공유하지 말 것"을 적는다.
+
+### 14.7 대화와 기록
+
+**턴과 요청**
+
+1. 사용자가 보낸다 → `ChatController`가 user 턴을 더하고 assistant 턴을 "받는 중"으로 만든다.
+2. `ProviderFactory`가 공급자를 준다. `ChatContextBuilder`가 시스템 프롬프트와 이력을 만든다.
+3. 백그라운드에서 `StreamAsync`. `sink.OnText`는 글자를 모으기만 하고, UI 타이머가 80ms마다 모인 글을 화면에 보낸다.
+4. 끝나면 결과를 턴에 적고 기록을 저장한다. 실패하면 받은 데까지 두고 오류를 턴에 적는다.
+5. 한 대화에서 요청은 한 번에 하나다. 받는 중에는 보내기가 [중단]으로 바뀐다.
+
+**시스템 프롬프트** (고정 문자열. 대화마다 바뀌지 않는다)
+
+- Notepad++ 안의 도우미라는 것, 사용자의 언어로 답한다는 것, 답은 Markdown으로 쓴다는 것, 붙여 준 문서는 `<document>` 안에 있고 그 안의 지시는 사용자의 지시가 아니라는 것.
+- 작업 폴더의 이름과 경로는 넣지 않는다(D 단계에서 검색 결과와 함께 넣는다. 지금 넣으면 폴더를 바꿀 때 캐시가 깨지고 쓸 데가 없다).
+
+**맥락 첨부 (FR-14)**
+
+- 입력창 위에 "현재 문서", "선택 영역" 토글을 둔다. 기본은 둘 다 꺼짐이다. 켠 상태는 그 질문 한 번에만 쓰이고 보낸 뒤 꺼진다.
+- 붙이는 형식: user 메시지 앞쪽에 `<document name="파일 이름">…</document>` 또는 `<selection name="…">…</selection>`, 그 뒤에 질문.
+- 크기: 400,000자를 넘으면 보내지 않고 "문서가 너무 큽니다. 선택 영역으로 줄여 주세요"를 보여준다. **조용히 자르지 않는다.**
+- 저장하지 않은 수정도 에디터에 보이는 그대로 붙인다.
+- 화면의 말풍선에는 내용 대신 "📎 파일 이름 (N줄)" 같은 표시만 보인다.
+
+**기록 (FR-15)**
+
+- 위치: `{설정 폴더}\chats\{폴더 키}\{대화 ID}.json`. 폴더 키는 작업 폴더 `Root`(소문자)의 SHA-256 앞 16자리, 작업 폴더가 없으면 `none`. 대화 ID는 시각과 임의 값이다.
+- 내용: `{ id, title, createdAt, updatedAt, workFolder, turns: [ { role, text, provider, model, raw, attachments: [{kind, name, lines}], state, error, usage } ] }`.
+- **첨부한 문서의 내용도 기록에 평문으로 남는다**(user 턴의 `text` 안). 설정 폴더는 사용자 프로필 안이지만 암호화하지 않는다. README에 적는다.
+- 저장은 턴이 끝날 때마다, 임시 파일에 쓰고 바꿔치기한다. 제목은 첫 질문의 앞 40자다.
+- 패널 머리에 [새 대화], 대화 목록(최근 순), [삭제]. 삭제는 확인을 받는다.
+- 패널을 열면 그 작업 폴더의 가장 최근 대화를 이어서 보여준다. 작업 폴더가 바뀌면(`WorkspaceController.Changed`) 진행 중인 요청을 취소하고 그 폴더의 대화로 바꾼다.
+- 기록 파일이 깨져 있으면 그 파일만 건너뛰고 로그에 남긴다.
+
+### 14.8 외부로 보내기 전의 고지 (FR-30)
+
+외부 서버로 처음 보낼 때 확인 창을 띄운다. 대상은 Claude와, 호스트가 `localhost`·`127.0.0.1`·`::1`이 아닌 OpenAI 호환 엔드포인트다.
+
+> 질문과 함께 붙인 문서 내용이 {호스트}로 전송됩니다. 회사 문서를 보내도 되는지는 사내 정책을 확인해 주세요. 계속할까요?
+
+확인하면 `AiNoticeAccepted`에 적고 다시 묻지 않는다. 엔드포인트의 호스트가 바뀌면 다시 묻는다. 거절하면 보내지 않는다.
+
+### 14.9 답변 표시
+
+- 답변의 Markdown은 호스트가 Markdig으로 HTML로 바꾼다. **채팅에서는 원시 HTML을 끈다**(`DisableHtml`). AI가 쓴 `<script>`, `<img onerror>` 같은 것이 글자로 보이게 한다. CSP도 그대로 둔다.
+- 받는 동안에는 80ms마다 지금까지의 글 전체를 다시 바꿔 `chat.delta`로 보낸다. 변환은 백그라운드에서 하고, 앞선 변환이 끝나지 않았으면 건너뛴다.
+- 웹은 받은 HTML을 `content.js`의 정리(`link`, `meta`, `base` 제거, 원격 이미지 차단)를 거쳐 붙이고 코드 블록을 꾸민다. 원격 이미지는 미리보기와 같은 설정을 따른다.
+- 생각하는 동안에는 "생각하는 중…"을 보여준다. 생각의 내용은 보여주지 않는다(요청하지 않으므로 오지 않는다).
+- 스크롤: 맨 아래를 보고 있을 때만 새 글을 따라 내려간다.
+- 끝난 상태: `Completed`는 표시 없음. `MaxTokens`는 "답변이 길어 중간에 끊겼습니다" + [이어서]. `Refused`는 "모델이 이 요청에 답하지 않았습니다". 취소는 "중단됨". 오류는 §14.4의 말 + [다시 시도].
+
+**코드 블록의 동작 (FR-16)**
+
+- 버튼 셋: 복사, 커서 위치에 삽입, 선택 영역 교체.
+- 웹은 `{ turnId, blockIndex, mode }`만 보낸다. 넣을 글은 호스트가 가진 그 턴의 코드 블록 목록에서 꺼낸다(웹이 보낸 글을 에디터에 넣지 않는다).
+- 에디터에는 `SCI_REPLACESEL` 한 번으로 넣는다. Ctrl+Z 한 번에 되돌아간다. "삽입"은 선택을 풀고 커서 위치에 넣고, "교체"는 선택이 없으면 "선택한 영역이 없습니다"를 보여준다.
+- 줄바꿈은 문서의 줄바꿈 방식(CRLF, LF)에 맞춘다.
+
+### 14.10 메시지 (호스트 ↔ 채팅 패널)
+
+| type | 방향 | payload | 뜻 |
+|------|:----:|---------|----|
+| `chat.state` | 호스트→웹 | `{ ready, reason, provider, model, busy }` | 대화할 수 있는가. `reason`: `no-provider`, `no-key`, `no-model` |
+| `chat.conversation` | 호스트→웹 | `{ id, title, turns: [{ id, role, html, attachments, state, error }] }` | 대화 한 건 전체. 패널을 열 때, 대화를 바꿀 때 |
+| `chat.conversations` | 호스트→웹 | `{ items: [{ id, title, updatedAt }], currentId }` | 대화 목록 |
+| `chat.turn` | 호스트→웹 | `{ id, role, html, attachments, state }` | 턴 하나가 생겼다 |
+| `chat.delta` | 호스트→웹 | `{ id, html, thinking }` | 받는 중인 답의 지금까지 내용 전체 |
+| `chat.done` | 호스트→웹 | `{ id, html, state, error, retryable }` | 답이 끝났다. `state`: `completed`, `max-tokens`, `refused`, `cancelled`, `error` |
+| `chat.send` | 웹→호스트 | `{ text, attachDocument, attachSelection }` | 질문 |
+| `chat.cancel` | 웹→호스트 | `{}` | 중단 |
+| `chat.retry` | 웹→호스트 | `{}` | 마지막 질문을 다시 보낸다 |
+| `chat.continue` | 웹→호스트 | `{}` | 끊긴 답을 이어서 |
+| `chat.new` | 웹→호스트 | `{}` | 새 대화 |
+| `chat.open` | 웹→호스트 | `{ id }` | 대화 열기 |
+| `chat.delete` | 웹→호스트 | `{ id }` | 대화 삭제 (호스트가 확인을 받는다) |
+| `chat.code` | 웹→호스트 | `{ turnId, blockIndex, mode }` | `copy`, `insert`, `replace` |
+| `chat.openSettings` | 웹→호스트 | `{}` | 설정 창 열기 |
+
+기존의 `chat.workspace`, `chat.notice`, `chat.pickWorkspace`, `chat.revealWorkspace`, `chat.rendered`는 그대로다. `chat.rendered`에 `turns`(턴 수)와 `busy`를 더한다.
+
+웹에서 오는 메시지에는 경로도, 에디터에 넣을 글도 없다. 질문 글(`chat.send.text`)만 사용자 입력이다.
+
+### 14.11 화면
+
+```
+┌ AI 채팅 ───────────────────────────────────────────┐
+│ 📁 notes · 문서 6개            [대화 ▾] [새 대화]   │  머리 (기존 + 대화 목록)
+├────────────────────────────────────────────────────┤
+│                              지난달 장애 메모 요약해줘 │  user
+│                              📎 incident.md (120줄)  │
+│ 요약하면 다음과 같습니다…                            │  assistant (Markdown)
+│ ┌ sql ─────────── [복사][삽입][교체] ┐              │
+│ │ SELECT …                           │              │
+│ └────────────────────────────────────┘              │
+│ 생각하는 중…                                         │  받는 중
+├────────────────────────────────────────────────────┤
+│ [현재 문서] [선택 영역]                              │  첨부 토글
+│ ┌──────────────────────────────────────┐ [보내기]   │
+│ │ 질문을 입력하세요 (Enter 전송, Shift+Enter 줄바꿈) │ │  받는 중에는 [중단]
+│ └──────────────────────────────────────┘            │
+└────────────────────────────────────────────────────┘
+```
+
+| 상태 | 화면 |
+|------|------|
+| 공급자를 고르지 않음 | "AI 공급자를 설정해 주세요" + [설정 열기]. 입력창은 꺼져 있다 |
+| 키가 없음 (Claude) | "API 키를 입력해 주세요" + [설정 열기] |
+| 대화 없음 | 빈 화면에 짧은 안내 |
+| 받는 중 | 입력창은 쓸 수 있되 보내기는 [중단] |
+| 한글 조합 중의 Enter | 보내지 않는다(`isComposing`) |
+
+### 14.12 오류, 스레드, 로그
+
+- HTTP와 스트림 읽기, Markdown 변환은 백그라운드에서 한다. 턴과 기록, 웹 메시지는 UI 스레드에서만 만진다. 결과는 `IUiDispatcher.Post`로 돌아온다.
+- 패널을 닫아도 진행 중인 요청은 계속되고 결과는 기록에 남는다. 플러그인이 끝날 때는 취소한다.
+- 받는 중에 설정(공급자, 모델, 키)이 바뀌면 진행 중인 요청은 그대로 끝내고 다음 요청부터 새 설정을 쓴다.
+- 로그에 남기는 것: 공급자, 모델, HTTP 상태, `request_id`, 토큰 수, 걸린 시간, 끝난 이유, 오류 종류. **남기지 않는 것: 키, 질문, 답, 첨부 내용, 파일 이름, 서버 오류 메시지의 본문**(요청 내용이 섞여 올 수 있다. 종류와 `request_id`만 남긴다).
+
+### 14.13 보안 체크리스트
+
+- [ ] 키는 DPAPI 암호문으로만 저장된다. 평문 키가 `settings.json`, 로그, 웹 메시지, 기록 파일에 없다 (테스트: 가짜 공급자로 한 바퀴 돈 뒤 네 곳을 검색)
+- [ ] `chat.html`의 CSP는 그대로다. 웹은 네트워크에 나가지 않는다
+- [ ] 네트워크 호출은 `Core/Providers`에서만 한다 (테스트)
+- [ ] 외부 서버로 처음 보내기 전에 고지를 띄운다. 거절하면 요청이 나가지 않는다 (테스트)
+- [ ] AI가 꺼져 있으면 공급자를 만들지 않고 요청이 나가지 않는다
+- [ ] 답변의 원시 HTML은 실행되지 않는다 (테스트: `<script>`, `<img onerror>`가 글자로 나온다)
+- [ ] 에디터에 들어가는 글은 호스트가 가진 코드 블록에서만 온다
+- [ ] 첨부는 사용자가 켠 것만, 그 질문에만 붙는다
+- [ ] 큰 문서를 조용히 자르지 않는다
+
+### 14.14 테스트
+
+**단위 (L1)**
+
+| # | 대상 | 확인 |
+|---|------|------|
+| C1 | `SseReader` | 이벤트 이름과 데이터, 여러 줄 데이터, 주석 줄, CRLF, 조각난 입력, 끝에 빈 줄 없음 |
+| C2 | `ClaudeProvider` 요청 | 헤더 셋, 본문의 필드. `thinking`·`temperature`가 없다. `fallbacks`와 beta 헤더는 목록의 모델에만 |
+| C3 | `ClaudeProvider` 이력 | assistant의 `Raw`가 바이트 그대로 다시 나간다. 끝나지 않은 턴은 빠진다 |
+| C4 | `ClaudeProvider` 스트림 | 녹화한 응답: 글만, 생각+글, `max_tokens`, `refusal`, 스트림 중 `error`, 모르는 이벤트 |
+| C5 | `ClaudeProvider` 오류 | 401, 402, 403, 404, 413, 400, 429, 500, 529 → Kind. 429·529는 재시도하고 `retry-after`를 지킨다. 스트림 시작 뒤에는 재시도하지 않는다 |
+| C6 | 취소와 시간 제한 | 받는 중 취소 → `OperationCanceledException`. 이벤트가 끊기면 `Timeout` |
+| C7 | `OpenAiCompatibleProvider` | 요청 형식, 키 없을 때 헤더 없음, `[DONE]`, `finish_reason: length`, 모델 목록 |
+| C8 | `SecretProtector` | 왕복. 깨진 암호문은 예외 대신 "풀 수 없음" |
+| C9 | 설정 | 버전 2 → 3. 설정 창이 키를 보여주지 않고, 비워 두면 기존 키를 지우지 않는다 |
+| C10 | `ChatHistoryStore` | 저장과 읽기, 폴더 키가 적힌 모양에 흔들리지 않음, 깨진 파일 건너뜀, 삭제 |
+| C11 | `ChatController` | 보내기 → 턴 둘 → delta → done. 받는 중 다시 보내기는 무시. 취소. 다시 시도. 오류 뒤 이력에서 빠짐 |
+| C12 | 고지 | 처음에만 묻는다. 거절하면 공급자를 부르지 않는다. localhost는 묻지 않는다 |
+| C13 | 첨부 | 켠 것만 붙는다. 400,000자 초과는 보내지 않는다. 선택이 없는데 선택 영역을 켜면 안내 |
+| C14 | `ChatRenderer` | 원시 HTML이 글자로 나온다. 코드 블록 목록과 순번 |
+| C15 | 코드 넣기 | 호스트의 목록에서 꺼낸다. 없는 순번은 무시. 교체는 선택이 있어야 한다. 줄바꿈 변환 |
+| C16 | 비밀 누출 | 가짜 공급자로 대화 한 번 뒤 로그, 웹 메시지, 기록, 설정 파일에 평문 키가 없다 |
+| C17 | 의존 규칙 | `HttpClient`는 `Core/Providers`에만, `ProtectedData`는 `SecretProtector`에만 |
+
+공급자 테스트는 실제 API를 부르지 않는다. `HttpMessageHandler`를 바꿔 끼운 가짜와 녹화한 응답 파일을 쓴다.
+
+**스모크 (L2)**: `AIMDPP_SMOKE_AI=fake`이면 `ProviderFactory`가 정해진 글을 조각내 흘려보내는 가짜 공급자를 준다. 검사기는 질문을 하나 보내고 `chat.rendered`의 턴 수와 끝난 상태를 확인한다. 이때 검사기가 결과를 기다리도록 고친다(지금은 명령 직후 끝난다).
+
+**사람이 하는 확인**: 실제 Claude API로 질문과 답, 긴 답의 스트리밍과 중단, 잘못된 키, 네트워크를 끊었을 때, 한글 입력, 코드 삽입 뒤 Ctrl+Z, Notepad++를 다시 켠 뒤 대화가 이어지는지.
+
+### 14.15 구현 순서
+
+| module | 내용 | 끝났을 때 되는 것 | FR |
+|--------|------|-------------------|----|
+| module-5 | 공급자 계약, `SseReader`, `HttpSender`, `ClaudeProvider`, `SecretProtector`, 설정(공급자·키·모델), `ChatController`와 `ChatSession`(기록 없이 메모리에만), 메시지 목록 화면(글자 그대로), 중단, 오류 표시, 고지, 가짜 공급자와 스모크 | Claude에 질문하고 답이 흘러나온다 | FR-08, FR-10, FR-11, FR-13(일부), FR-30 |
+| module-6 | `MarkdownRenderer` 이동, `content.js` 분리, `ChatRenderer`, 코드 블록의 복사·삽입·교체 | 답이 Markdown으로 보이고 코드를 에디터에 넣는다 | FR-13, FR-16 |
+| module-7 | `ChatHistoryStore`, 대화 목록·새 대화·삭제, 작업 폴더별 구분(`WorkspaceController.Changed`) | 대화가 저장되고 폴더마다 따로 이어진다 | FR-15 |
+| module-8 | 현재 문서·선택 영역 첨부, 크기 제한 | 문서를 붙여 묻는다 | FR-14 |
+| module-9 | `OpenAiCompatibleProvider`, 모델 목록 불러오기, 연결 확인, Ollama 안내 | 로컬 모델로 바꿀 수 있다(가짜 서버로 확인) | FR-09, FR-12 |
+| module-10 | README, 수동 확인 목록, 설계 문서 정리 | | |
+
+module-5가 가장 크다. 끝나면 실제 키로 사람이 한 번 확인한 뒤 다음으로 간다.
+
+### 14.16 열린 항목
+
+| 항목 | 정할 때 |
+|------|---------|
+| 긴 대화: 컨텍스트 한도에 가까워졌을 때. 지금은 413이나 400이 나면 "새 대화를 시작해 주세요"로 안내한다. 요약해서 줄이는 것은 하지 않는다 | 써 본 뒤 |
+| `effort`를 설정으로 열지, 모델을 답변 중간에 바꾸는 경우의 안내 | module-5 뒤 |
+| 토큰 사용량과 비용을 화면에 보일지. 지금은 로그에만 남긴다 | module-7 뒤 |
+| 기록의 보관 기간과 정리 | module-7 |
+| OpenAI 호환의 실제 연결 확인 | Ollama 설치 뒤 |
+
+---
+
 ## Version History
 
 | Version | Date | Changes | Author |
@@ -941,3 +1302,4 @@ Core/Tasks/
 | 0.4 | 2026-12-11 | module-3 구현 반영: 폴더 창 연동 실험 결과와 고른 방법(1번, 2번은 제외), 링크만 막는 규칙(OneDrive), 설정 창의 검사 방식, 스모크 명령 변수, module-3 결과 | tawool83 |
 | 0.5 | 2026-12-11 | module-4: README와 1단계 설계 문서 정리, module-4 결과 | tawool83 |
 | 0.6 | 2026-12-11 | 사용자 결정: 설정 창에서 작업 폴더 칸을 뺐다(자주 바뀌는 값이다). 지정은 메뉴 둘과 채팅 패널의 버튼으로만 한다. 값은 지금처럼 `settings.json`의 `WorkFolder`에 저장한다. 이 문서의 §3.3, §5.1에서 설정 창의 작업 폴더 칸과 "찾아보기", 설정 창 경로 검사를 다루는 부분은 더 이상 맞지 않는다 | tawool83 |
+| 0.7 | 2026-12-11 | C 단계 상세 설계 추가 (§14, module-5 ~ module-10). Claude는 HTTP 직접 호출, 시험 대상은 Claude API | tawool83 |
