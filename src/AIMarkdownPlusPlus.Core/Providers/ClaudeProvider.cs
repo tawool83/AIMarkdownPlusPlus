@@ -78,9 +78,44 @@ namespace AIMarkdownPlusPlus.Core.Providers
             body["cache_control"] = new JObject { ["type"] = "ephemeral" };
             if (UsesFallbacks(request.Model)) body["fallbacks"] = "default";
 
+            if (request.Tools != null && request.Tools.Count > 0)
+            {
+                // strict: 입력이 스키마를 벗어나지 않는다. tool_choice는 보내지 않는다(기본 auto). Design Ref: workspace-chat §15.2
+                var tools = new JArray();
+                foreach (ToolDefinition tool in request.Tools)
+                {
+                    tools.Add(new JObject
+                    {
+                        ["name"] = tool.Name,
+                        ["description"] = tool.Description,
+                        ["strict"] = true,
+                        ["input_schema"] = tool.InputSchema.DeepClone(),
+                    });
+                }
+                body["tools"] = tools;
+            }
+
             var messages = new JArray();
             foreach (ChatTurn turn in request.Turns ?? new ChatTurn[0])
             {
+                if (turn.Role == ChatRole.User && turn.ToolResults != null)
+                {
+                    // 결과 블록만 넣는다. 앞에 글을 넣으면 400이다.
+                    var results = new JArray();
+                    foreach (ToolResult result in turn.ToolResults)
+                    {
+                        var block = new JObject
+                        {
+                            ["type"] = "tool_result",
+                            ["tool_use_id"] = result.ToolUseId,
+                            ["content"] = result.Content,
+                        };
+                        if (result.IsError) block["is_error"] = true;
+                        results.Add(block);
+                    }
+                    messages.Add(new JObject { ["role"] = "user", ["content"] = results });
+                    continue;
+                }
                 if (turn.Role == ChatRole.User)
                 {
                     messages.Add(new JObject { ["role"] = "user", ["content"] = turn.Text });
@@ -350,6 +385,20 @@ namespace AIMarkdownPlusPlus.Core.Providers
                         break;
                     case "refusal":
                         Result.Stop = StopKind.Refused;
+                        break;
+                    case "tool_use":
+                        Result.Stop = StopKind.ToolUse;
+                        foreach (JObject block in _blocks.Values)
+                        {
+                            if ((string)block["type"] != "tool_use") continue;
+                            Result.ToolCalls.Add(new ToolCall((string)block["id"], (string)block["name"], block["input"] as JObject));
+                        }
+                        // 부른 도구가 하나도 없으면 이어 갈 수 없다. 끝난 답으로 본다.
+                        if (Result.ToolCalls.Count == 0)
+                        {
+                            Result.Stop = StopKind.Completed;
+                            Note("tool_use:no-blocks");
+                        }
                         break;
                     default:
                         Result.Stop = StopKind.Completed;

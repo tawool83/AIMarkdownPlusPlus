@@ -44,5 +44,28 @@ namespace AIMarkdownPlusPlus.Infrastructure.NppAdapters
             if (string.IsNullOrWhiteSpace(target)) return;
             Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
         }
+
+        public bool OpenFile(string fullPath, int line)
+        {
+            if (string.IsNullOrWhiteSpace(fullPath)) return false;
+
+            IntPtr opened = Win32.SendMessage(NppSession.Handle, (uint)NppMsg.NPPM_DOOPEN, 0, fullPath);
+            if (opened == IntPtr.Zero) return false;
+
+            int which;
+            Win32.SendMessage(NppSession.Handle, (uint)NppMsg.NPPM_GETCURRENTSCINTILLA, 0, out which);
+            IntPtr scintilla = which == 0 ? NppSession.Data._scintillaMainHandle : NppSession.Data._scintillaSecondHandle;
+            if (line > 0)
+            {
+                int index = line - 1;
+                Win32.SendMessage(scintilla, SciMsg.SCI_ENSUREVISIBLE, index, 0);
+                Win32.SendMessage(scintilla, SciMsg.SCI_GOTOLINE, index, 0);
+                // 그 줄이 화면 위쪽 1/3쯤에 오게 한다.
+                int onScreen = (int)Win32.SendMessage(scintilla, SciMsg.SCI_LINESONSCREEN, 0, 0);
+                Win32.SendMessage(scintilla, SciMsg.SCI_SETFIRSTVISIBLELINE, Math.Max(0, index - onScreen / 3), 0);
+            }
+            Win32.SendMessage(scintilla, SciMsg.SCI_GRABFOCUS, 0, 0);
+            return true;
+        }
     }
 }

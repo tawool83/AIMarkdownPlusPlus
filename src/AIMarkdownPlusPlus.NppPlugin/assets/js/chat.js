@@ -33,6 +33,11 @@ let chat = { ready: null, reason: null, provider: null, model: null, busy: false
 let lastWorkspace = { scanning: false, documentCount: null };
 // 보내기를 누른 뒤 호스트의 답(chat.state)을 기다리는 중. 두 번 보내지 않게 한다.
 let waitingForHost = false;
+// 답마다 도구 호출 목록. 말풍선은 다시 그려도 이것은 남는다. Design Ref: workspace-chat §15.4
+const toolsByTurn = new Map();
+// 펼쳐 둔 도구 목록. 다시 그려도 펼친 채로 둔다.
+const openTools = new Set();
+const TOOL_ICONS = { list_files: '📂', search_text: '🔎', read_file: '📄' };
 let workspaceHint = '';
 
 const REASONS = {
@@ -172,6 +177,43 @@ function renderAnswer(container, turn) {
   container.dataset.highlighted = String(code.highlighted);
 }
 
+/** 답이 부른 도구들. 접혀 있고, 근거(파일:줄)를 누르면 Notepad++에서 연다. 경로는 호스트가 가진 기록에서 꺼낸다. */
+function renderTools(turnId) {
+  const calls = (toolsByTurn.get(turnId) || []).filter(Boolean);
+  if (calls.length === 0) return null;
+
+  const box = element('details', 'turn-tools');
+  box.open = openTools.has(turnId);
+  box.addEventListener('toggle', () => {
+    if (box.open) openTools.add(turnId); else openTools.delete(turnId);
+  });
+  const errors = calls.filter((call) => call.error).length;
+  box.append(element('summary', null, '도구 ' + calls.length + '번' + (errors > 0 ? ' · 실패 ' + errors : '')));
+
+  const list = element('ol', 'tool-list');
+  (toolsByTurn.get(turnId) || []).forEach((call, index) => {
+    if (!call) return;
+    const item = element('li', 'tool-call' + (call.error ? ' problem' : ''));
+    item.append(element('span', 'tool-name', (TOOL_ICONS[call.name] || '🔧') + ' ' + call.name));
+    item.append(element('span', 'tool-summary', ' ' + (call.summary || '')));
+    if ((call.refs || []).length > 0) {
+      const refs = element('div', 'tool-refs');
+      call.refs.forEach((ref, refIndex) => {
+        const link = element('button', 'tool-ref', ref.label);
+        link.type = 'button';
+        link.title = 'Notepad++에서 열기';
+        link.dataset.index = String(index);
+        link.dataset.ref = String(refIndex);
+        refs.append(link);
+      });
+      item.append(refs);
+    }
+    list.append(item);
+  });
+  box.append(list);
+  return box;
+}
+
 /** 말풍선 하나를 그린다. 질문은 글자 그대로, 답은 호스트가 그린 HTML(원시 HTML은 꺼져 있다)로 보여준다. */
 function renderTurn(node, turn, thinking, isLast) {
   node.className = 'turn ' + (turn.role === 'user' ? 'user' : 'assistant');
@@ -186,7 +228,11 @@ function renderTurn(node, turn, thinking, isLast) {
       const label = (attachment.kind === 'selection' ? '선택 영역 · ' : '') + attachment.name + ' (' + attachment.lines + '줄)';
       node.append(element('div', 'turn-attachment', '📎 ' + label));
     }
-  } else if (turn.html) {
+  } else {
+    const tools = renderTools(turn.id);
+    if (tools) node.append(tools);
+  }
+  if (turn.role !== 'user' && turn.html) {
     const body = element('div', 'turn-text markdown');
     renderAnswer(body, turn);
     node.append(body);
@@ -293,6 +339,8 @@ function report() {
     turns: turns.children.length,
     conversations: (conversations.items || []).length,
     attachments: turns.querySelectorAll('.turn-attachment').length,
+    tools: last ? last.querySelectorAll('.tool-call').length : 0,
+    toolRefs: last ? last.querySelectorAll('.tool-ref').length : 0,
     lastState: last ? last.dataset.state : null,
     lastChars: lastText ? lastText.textContent.length : 0,
     lastCodeBlocks: lastAnswer ? Number(lastAnswer.dataset.codeBlocks || 0) : 0,
@@ -349,7 +397,12 @@ on('chat.conversations', (payload) => {
 on('chat.conversation', (payload) => {
   conversations.currentId = payload.id || conversations.currentId;
   turns.textContent = '';
+  toolsByTurn.clear();
+  openTools.clear();
   const list = payload.turns || [];
+  for (const turn of list) {
+    if (turn.tools && turn.tools.length > 0) toolsByTurn.set(turn.id, turn.tools.slice());
+  }
   list.forEach((turn, index) => addTurn(turn, index === list.length - 1));
   messages.scrollTop = messages.scrollHeight;
   refreshEmpty();
@@ -375,6 +428,21 @@ on('chat.turn', (payload) => {
     messages.scrollTop = messages.scrollHeight;
   }
   refreshEmpty();
+});
+
+// 도구 호출 하나가 끝났다. 받는 중인 답의 도구 목록만 다시 그린다.
+on('chat.tool', (payload) => {
+  const calls = toolsByTurn.get(payload.id) || [];
+  calls[Number(payload.index)] = payload;
+  toolsByTurn.set(payload.id, calls);
+  const node = findTurn(payload.id);
+  if (!node) return;
+  keepAtBottom(() => {
+    const fresh = renderTools(payload.id);
+    const old = node.querySelector('.turn-tools');
+    if (old) old.replaceWith(fresh); else node.prepend(fresh);
+  });
+  report();
 });
 
 on('chat.delta', (payload) => {
@@ -404,6 +472,12 @@ on('chat.codeResult', (payload) => {
 
 // 답 안의 링크: 패널은 다른 주소로 이동하지 않는다. 호스트가 기본 브라우저로 연다(http, https, mailto만).
 turns.addEventListener('click', (event) => {
+  const ref = event.target.closest('.tool-ref');
+  if (ref) {
+    const turn = ref.closest('.turn');
+    post('chat.openRef', { id: turn.dataset.id, index: Number(ref.dataset.index), ref: Number(ref.dataset.ref) });
+    return;
+  }
   const link = event.target.closest('a[href]');
   if (!link) return;
   event.preventDefault();

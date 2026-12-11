@@ -170,6 +170,8 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             public DocumentInfo GetCurrentDocument() { return Document; }
             public bool IsDarkMode() { return false; }
             public void OpenExternal(string target) { Opened.Add(target); }
+            public readonly List<string> OpenedFiles = new List<string>();
+            public bool OpenFile(string fullPath, int line) { OpenedFiles.Add(fullPath + ":" + line); return true; }
         }
 
         private sealed class FakeEditor : IEditorGateway

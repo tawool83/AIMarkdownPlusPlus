@@ -270,6 +270,36 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
                 () => (provider ?? Provider()).StreamAsync(Request(), _sink, CancellationToken.None));
         }
 
+        private const string ToolUseStream =
+            "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n" +
+            "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"찾아볼게요\"}}\n\n" +
+            "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+            "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_9\",\"name\":\"search_text\",\"input\":{}}}\n\n" +
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\\\": \\\"장\"}}\n\n" +
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"애\\\"}\"}}\n\n" +
+            "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n" +
+            "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":9}}\n\n" +
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+
+        /// <summary>Design Ref: workspace-chat §15.2 - 도구 호출로 멈춘 답.</summary>
+        [Fact]
+        public async Task A_tool_use_stop_returns_the_calls_and_the_raw_blocks()
+        {
+            _handler.ReplyEvents(ToolUseStream);
+
+            ChatResult result = await Provider().StreamAsync(Request(), _sink, CancellationToken.None);
+
+            Assert.Equal(StopKind.ToolUse, result.Stop);
+            Assert.Equal("찾아볼게요", result.Text);
+            ToolCall call = result.ToolCalls.Single();
+            Assert.Equal("toolu_9", call.Id);
+            Assert.Equal("search_text", call.Name);
+            Assert.Equal("장애", (string)call.Input["query"]);
+            Assert.Equal("tool_use", (string)result.Raw[1]["type"]);
+            Assert.Equal("장애", (string)result.Raw[1]["input"]["query"]);
+        }
+
         // ── 요청 (C2, C3) ────────────────────────────────────────────────────
 
         [Fact]

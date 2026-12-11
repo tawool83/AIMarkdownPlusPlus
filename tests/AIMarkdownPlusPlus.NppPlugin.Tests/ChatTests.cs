@@ -25,6 +25,8 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             public DocumentInfo GetCurrentDocument() { return new DocumentInfo("1", Document); }
             public bool IsDarkMode() { return false; }
             public void OpenExternal(string target) { Opened.Add(target); }
+            public readonly List<string> OpenedFiles = new List<string>();
+            public bool OpenFile(string fullPath, int line) { OpenedFiles.Add(fullPath + ":" + line); return true; }
         }
 
         private sealed class FakeEditor : IEditorGateway
@@ -1016,6 +1018,166 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Equal("<p>답</p>\n", (string)turns[1]["html"]);
             Assert.Equal("completed", (string)turns[1]["state"]);
             Assert.Equal(1, _web.Count("chat.state"));
+        }
+
+        // ── 도구 (module-11, Design Ref: workspace-chat §15.4) ──────────────────
+
+        private string MakeNotes()
+        {
+            string root = MakeFolder("notes");
+            File.WriteAllText(Path.Combine(root, "db.md"), "# DB\n\n장애 기록\n");
+            return root;
+        }
+
+        /// <summary>처음에는 search_text를 부르고, 결과를 받으면 답한다.</summary>
+        private void AnswerWithOneSearch()
+        {
+            _provider.Answer = (request, sink, cancellation) =>
+            {
+                if (request.Turns.Last().ToolResults == null)
+                {
+                    sink.OnText("찾아볼게요");
+                    var result = new ChatResult
+                    {
+                        Stop = StopKind.ToolUse,
+                        Text = "찾아볼게요",
+                        Raw = JArray.Parse("[{\"type\":\"text\",\"text\":\"찾아볼게요\"},{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"search_text\",\"input\":{\"query\":\"장애\"}}]"),
+                    };
+                    result.ToolCalls.Add(new ToolCall("toolu_1", "search_text", new JObject { ["query"] = "장애" }));
+                    return result;
+                }
+                sink.OnText("db.md:3에 있습니다");
+                return new ChatResult { Stop = StopKind.Completed, Text = "db.md:3에 있습니다", Raw = JArray.Parse("[{\"type\":\"text\",\"text\":\"db.md:3에 있습니다\"}]") };
+            };
+        }
+
+        [Fact]
+        public void Without_a_real_work_folder_no_tools_are_offered()
+        {
+            _chat.SetWorkFolder(FolderA);   // 없는 폴더
+            _chat.Send("질문");
+
+            Assert.Null(_provider.Requests.Single().Tools);
+            Assert.Equal(ChatText.SystemPrompt, _provider.Requests.Single().System);
+        }
+
+        [Fact]
+        public void A_provider_without_tool_support_gets_no_tools()
+        {
+            _chat.SetWorkFolder(MakeNotes());
+            _chat.Send("질문");
+
+            Assert.Null(_provider.Requests.Single().Tools);
+        }
+
+        [Fact]
+        public void A_tool_call_is_run_and_its_result_sent_back()
+        {
+            _setup.SupportsTools = true;
+            string root = MakeNotes();
+            _chat.SetWorkFolder(root);
+            AnswerWithOneSearch();
+
+            _chat.Send("장애 기록 어디 있지?");
+
+            Assert.Equal(2, _provider.Requests.Count);
+            ChatRequest first = _provider.Requests[0];
+            Assert.Equal(3, first.Tools.Count);
+            Assert.Contains("\"notes\"", first.System);
+            Assert.DoesNotContain(root, first.System);   // 경로는 보내지 않는다
+
+            ChatRequest second = _provider.Requests[1];
+            Assert.Equal("tool_use", (string)second.Turns[1].Raw[1]["type"]);
+            ToolResult result = second.Turns[2].ToolResults.Single();
+            Assert.Equal("toolu_1", result.ToolUseId);
+            Assert.False(result.IsError);
+            Assert.Contains("db.md:3: 장애 기록", result.Content);
+
+            ChatMessage answer = _chat.Session.Messages[1];
+            Assert.Equal(ChatMessageState.Completed, answer.State);
+            Assert.Equal("찾아볼게요\n\ndb.md:3에 있습니다", answer.Text);
+            Assert.Single(answer.Steps);
+
+            JObject tool = _web.Last("chat.tool");
+            Assert.Equal(answer.Id, (string)tool["id"]);
+            Assert.Equal(0, (int)tool["index"]);
+            Assert.Equal("search_text", (string)tool["name"]);
+            Assert.Equal("db.md:3", (string)tool["refs"][0]["label"]);
+            Assert.DoesNotContain(root, tool.ToString());   // 웹에는 상대 경로만
+            _chat.OnWebReady();   // 다시 그린 화면에도 도구 목록이 있다
+            Assert.Equal("search_text", (string)_web.Last("chat.conversation")["turns"][1]["tools"][0]["name"]);
+        }
+
+        [Fact]
+        public void A_reference_opens_the_file_at_its_line()
+        {
+            _setup.SupportsTools = true;
+            string root = MakeNotes();
+            _chat.SetWorkFolder(root);
+            AnswerWithOneSearch();
+            _chat.Send("장애?");
+            string id = _chat.Session.Messages[1].Id;
+
+            _chat.OpenReference(id, 0, 0);
+            _chat.OpenReference(id, 0, 9);   // 없는 근거
+            _chat.OpenReference(id, 5, 0);
+            _chat.OpenReference("nothing", 0, 0);
+
+            Assert.Equal(new[] { Path.Combine(root, "db.md") + ":3" }, _host.OpenedFiles);
+        }
+
+        [Fact]
+        public void Tool_steps_are_saved_and_sent_again_with_the_next_question()
+        {
+            _setup.SupportsTools = true;
+            string root = MakeNotes();
+            _chat.SetWorkFolder(root);
+            AnswerWithOneSearch();
+            _chat.Send("장애?");
+            string id = _chat.Session.Id;
+
+            JObject saved = JObject.Parse(FileOf(root, id));
+            JObject call = (JObject)saved["turns"][1]["steps"][0]["calls"][0];
+            Assert.Equal("search_text", (string)call["name"]);
+            Assert.Equal("db.md", (string)call["refs"][0]["path"]);
+            Assert.Equal(3, (int)call["refs"][0]["line"]);
+
+            _chat.NewConversation();
+            _chat.OpenConversation(id);
+            Ask("고마워", "네");
+
+            IReadOnlyList<ChatTurn> turns = _provider.Requests.Last().Turns;
+            Assert.Equal(5, turns.Count);
+            Assert.Equal("tool_use", (string)turns[1].Raw[1]["type"]);
+            Assert.Equal("toolu_1", turns[2].ToolResults.Single().ToolUseId);
+            Assert.Equal("db.md:3에 있습니다", (string)turns[3].Raw[0]["text"]);
+            Assert.Equal("고마워", turns[4].Text);
+
+            _chat.OpenReference(_chat.Session.Messages[1].Id, 0, 0);   // 다시 연 대화의 근거도 열린다
+            Assert.Single(_host.OpenedFiles);
+        }
+
+        [Fact]
+        public void The_loop_stops_at_the_tool_limit()
+        {
+            _setup.SupportsTools = true;
+            _chat.SetWorkFolder(MakeNotes());
+            int n = 0;
+            _provider.Answer = (request, sink, cancellation) =>
+            {
+                var result = new ChatResult { Stop = StopKind.ToolUse, Text = "", Raw = new JArray() };
+                result.ToolCalls.Add(new ToolCall("toolu_" + n++, "list_files", new JObject()));
+                return result;
+            };
+
+            _chat.Send("끝없이");
+
+            ChatMessage answer = _chat.Session.Messages[1];
+            Assert.Equal(ChatMessageState.Error, answer.State);
+            Assert.Contains("상한", answer.Error);
+            Assert.Equal(ChatController.MaxToolCalls + 1, answer.ToolCalls.Count());
+            Assert.True(answer.ToolCalls.Last().IsError);   // 상한을 알리는 결과 하나
+            Assert.Equal(ChatController.MaxToolCalls + 2, _provider.Requests.Count);
         }
     }
 

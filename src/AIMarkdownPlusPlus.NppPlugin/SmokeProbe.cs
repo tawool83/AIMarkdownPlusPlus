@@ -280,7 +280,8 @@ namespace AIMarkdownPlusPlus
                         ", highlighted=" + (string)payload["lastHighlighted"] +
                         ", scripts=" + (string)payload["lastScripts"] +
                         ", conversations=" + (string)payload["conversations"] +
-                        ", attachments=" + (string)payload["attachments"]);
+                        ", attachments=" + (string)payload["attachments"] +
+                        ", tools=" + (string)payload["tools"] + ", toolRefs=" + (string)payload["toolRefs"]);
 
             string expected = mode == "badkey" ? "error" : "completed";
             Finish(last == expected ? null : "the chat ended as '" + last + "', expected '" + expected + "'");

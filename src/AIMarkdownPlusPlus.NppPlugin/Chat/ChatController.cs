@@ -7,6 +7,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using AIMarkdownPlusPlus.Core.Providers;
+using AIMarkdownPlusPlus.Core.Tasks;
+using AIMarkdownPlusPlus.Core.Workspace;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using AIMarkdownPlusPlus.Infrastructure.Markdown;
@@ -32,6 +34,10 @@ namespace AIMarkdownPlusPlus.Chat
         /// <summary>스트리밍이라 시간 제한 걱정이 없다. 낮게 잡으면 답이 중간에 끊긴다.</summary>
         private const int MaxTokens = 64000;
 
+        /// <summary>질문 하나에 부를 수 있는 도구 수와 도구 결과의 합계. Design Ref: workspace-chat §15.1</summary>
+        internal const int MaxToolCalls = 25;
+        internal const int MaxToolChars = 300000;
+
         /// <summary>요청 한 건. 공급자가 백그라운드에서 조각을 넣고, UI 타이머가 꺼내 간다.</summary>
         private sealed class Run : IChatStreamSink
         {
@@ -42,6 +48,12 @@ namespace AIMarkdownPlusPlus.Chat
 
             public ChatMessage Answer;
             public ProviderSetup Setup;
+
+            /// <summary>도구를 부른 차례들. 백그라운드가 더하고 UI가 끝날 때 가져간다.</summary>
+            private readonly List<ToolStep> _steps = new List<ToolStep>();
+
+            /// <summary>도구 상한에 닿아 루프를 멈췄다.</summary>
+            public bool LimitReached;
 
             /// <summary>받는 중의 HTML 변환이 백그라운드에서 돌고 있다. 그동안 온 조각은 다음 차례에 한꺼번에 그린다.</summary>
             public bool Rendering;
@@ -83,6 +95,25 @@ namespace AIMarkdownPlusPlus.Chat
             {
                 get { lock (_gate) return _text.ToString(); }
             }
+
+            public void AddStep(ToolStep step)
+            {
+                lock (_gate)
+                {
+                    _steps.Add(step);
+                    // 다음 차례의 글은 새 문단으로 시작한다.
+                    if (_text.Length > 0 && !_text.ToString().EndsWith("\n\n", StringComparison.Ordinal))
+                    {
+                        _text.Append(_text[_text.Length - 1] == '\n' ? "\n" : "\n\n");
+                    }
+                    _dirty = true;
+                }
+            }
+
+            public List<ToolStep> Steps
+            {
+                get { lock (_gate) return _steps.ToList(); }
+            }
         }
 
         private readonly ModuleContext _context;
@@ -98,6 +129,7 @@ namespace AIMarkdownPlusPlus.Chat
         // 지금 보여주는 작업 폴더의 기록. null이면 아직 정하지 않았다(SetWorkFolder 전).
         private string _folderKey;
         private string _workFolder;
+        private WorkspacePath _workspace;
         private List<ConversationSummary> _conversations = new List<ConversationSummary>();
 
         /// <param name="resolve">설정 → 공급자. 테스트는 가짜 공급자를 주는 것을 넘긴다.</param>
@@ -148,6 +180,9 @@ namespace AIMarkdownPlusPlus.Chat
             Abandon();
             _folderKey = key;
             _workFolder = string.IsNullOrEmpty(root) ? null : root;
+            WorkspacePath workspace;
+            string reason;
+            _workspace = _workFolder != null && WorkspacePath.TryCreate(_workFolder, out workspace, out reason) ? workspace : null;
             _conversations = _history != null ? _history.List(key).ToList() : new List<ConversationSummary>();
 
             ChatSession latest = null;
@@ -331,6 +366,30 @@ namespace AIMarkdownPlusPlus.Chat
             _context.Host.OpenExternal(href);
         }
 
+        /// <summary>
+        /// 도구 결과의 근거(파일과 줄)를 Notepad++에서 연다. 웹은 순번만 보내고 경로는 이 대화가 가진 기록에서 꺼낸다.
+        /// Design Ref: workspace-chat §15.4
+        /// </summary>
+        public void OpenReference(string turnId, int callIndex, int referenceIndex)
+        {
+            ChatMessage answer = turnId == null ? null : _session.Find(turnId);
+            ToolCallRecord call = answer?.ToolCalls.ElementAtOrDefault(callIndex);
+            ToolReference reference = call != null && referenceIndex >= 0 && referenceIndex < call.References.Count
+                ? call.References[referenceIndex]
+                : null;
+            if (reference == null)
+            {
+                Logger.Info("Chat: ignored a reference that does not exist");
+                return;
+            }
+
+            string full;
+            if (_workspace == null || !_workspace.TryResolve(reference.Path, out full) || !_context.Host.OpenFile(full, reference.Line))
+            {
+                PostNotice("파일을 열지 못했습니다: " + reference.Path + ". 작업 폴더가 바뀌었거나 파일이 없어졌을 수 있습니다.");
+            }
+        }
+
         /// <summary>줄바꿈을 문서의 방식으로 맞춘다.</summary>
         internal static string WithLineEnding(string text, string lineEnding)
         {
@@ -418,12 +477,15 @@ namespace AIMarkdownPlusPlus.Chat
             answer.Provider = setup.Name;
             answer.Model = setup.Model;
 
+            // 작업 폴더가 있으면 그 안을 읽는 도구를 준다. Design Ref: workspace-chat §15.4
+            WorkspaceTools tools = setup.SupportsTools && _workspace != null && _workspace.Exists() ? new WorkspaceTools(_workspace) : null;
             var request = new ChatRequest
             {
                 Model = setup.Model,
-                System = ChatText.SystemPrompt,
+                System = tools != null ? ChatText.WorkspacePrompt(_workspace.Name) : ChatText.SystemPrompt,
                 Turns = _session.BuildHistory(user),
                 MaxTokens = MaxTokens,
+                Tools = tools != null ? WorkspaceTools.Definitions : null,
             };
 
             var run = new Run { Answer = answer, Setup = setup };
@@ -442,7 +504,7 @@ namespace AIMarkdownPlusPlus.Chat
                 {
                     // 평문 키는 여기서 풀려 공급자 안에만 있다가 요청이 끝나면 사라진다.
                     IAiProvider provider = setup.Create();
-                    result = provider.StreamAsync(request, run, cancellation).GetAwaiter().GetResult();
+                    result = RunToolLoop(provider, request, tools, run, cancellation);
                 }
                 catch (Exception ex)
                 {
@@ -451,6 +513,83 @@ namespace AIMarkdownPlusPlus.Chat
 
                 _context.Ui.Post(() => Complete(run, result, failure));
             });
+        }
+
+        /// <summary>
+        /// 답이 도구를 부르면 돌려서 결과를 붙여 다시 묻는다. 백그라운드에서 돈다. Design Ref: workspace-chat §15.4
+        /// 상한을 넘는 호출에는 오류 결과를 주고, 그 뒤에도 부르면 멈춘다(run.LimitReached).
+        /// </summary>
+        private ChatResult RunToolLoop(IAiProvider provider, ChatRequest first, WorkspaceTools tools, Run run, CancellationToken cancellation)
+        {
+            var turns = new List<ChatTurn>(first.Turns);
+            int calls = 0;
+            long chars = 0;
+            bool warned = false;
+
+            while (true)
+            {
+                var request = new ChatRequest
+                {
+                    Model = first.Model,
+                    System = first.System,
+                    Turns = turns.ToArray(),
+                    MaxTokens = first.MaxTokens,
+                    Tools = first.Tools,
+                };
+                ChatResult result = provider.StreamAsync(request, run, cancellation).GetAwaiter().GetResult();
+                if (result.Stop != StopKind.ToolUse || tools == null) return result;
+
+                if (warned)
+                {
+                    run.LimitReached = true;
+                    return result;
+                }
+
+                var step = new ToolStep { Text = result.Text ?? "", Raw = result.Raw };
+                foreach (ToolCall call in result.ToolCalls)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+
+                    ToolOutcome outcome;
+                    Stopwatch clock = Stopwatch.StartNew();
+                    if (calls >= MaxToolCalls || chars >= MaxToolChars)
+                    {
+                        warned = true;
+                        outcome = new ToolOutcome(
+                            "도구 호출 상한에 닿았다(질문 하나에 " + MaxToolCalls + "번, 결과 " + MaxToolChars.ToString("N0") + "자). " +
+                            "더 부르지 말고 지금까지 찾은 것으로 답하고, 더 볼 것이 있으면 사용자에게 범위를 좁혀 달라고 하라.",
+                            true, "상한에 닿아 실행하지 않음");
+                    }
+                    else
+                    {
+                        outcome = tools.Run(call.Name, call.Input, cancellation);
+                        calls++;
+                        chars += outcome.Content.Length;
+                    }
+
+                    var record = new ToolCallRecord
+                    {
+                        Id = call.Id,
+                        Name = call.Name,
+                        Input = call.Input,
+                        Result = outcome.Content,
+                        IsError = outcome.IsError,
+                        Summary = outcome.Summary,
+                        References = outcome.References,
+                    };
+                    step.Calls.Add(record);
+
+                    // 경로와 내용은 남기지 않는다.
+                    Logger.Info("Chat tool: name=" + call.Name + ", error=" + outcome.IsError + ", chars=" + outcome.Content.Length +
+                                ", ms=" + clock.ElapsedMilliseconds);
+                    int index = run.Steps.Sum(done => done.Calls.Count) + step.Calls.Count - 1;
+                    _context.Ui.Post(() => PostTool(run, record, index));
+                }
+
+                run.AddStep(step);
+                turns.Add(new ChatTurn(ChatRole.Assistant, step.Text, provider.Name, step.Raw));
+                turns.Add(ChatTurn.ForToolResults(step.Calls.Select(call => new ToolResult(call.Id, call.Result, call.IsError)).ToArray()));
+            }
         }
 
         /// <summary>
@@ -527,9 +666,11 @@ namespace AIMarkdownPlusPlus.Chat
             ChatMessage answer = run.Answer;
             string prefix = "provider=" + run.Setup.Name + ", model=" + run.Setup.Model;
 
+            answer.Steps = run.Steps;
             if (result != null)
             {
-                answer.Text = result.Text ?? "";
+                // 도구를 불렀으면 모든 차례의 글을 이은 것이 답이다.
+                answer.Text = answer.Steps.Count > 0 ? run.Text : result.Text ?? "";
                 answer.Raw = result.Raw;
                 answer.InputTokens = result.InputTokens;
                 answer.OutputTokens = result.OutputTokens;
@@ -537,6 +678,17 @@ namespace AIMarkdownPlusPlus.Chat
                 answer.State = result.Stop == StopKind.MaxTokens ? ChatMessageState.MaxTokens
                     : result.Stop == StopKind.Refused ? ChatMessageState.Refused
                     : ChatMessageState.Completed;
+                if (run.LimitReached)
+                {
+                    answer.State = ChatMessageState.Error;
+                    answer.Error = ChatText.ToolLimitReached(MaxToolCalls);
+                }
+                if (answer.Steps.Count > 0)
+                {
+                    Logger.Info("Chat tools: steps=" + answer.Steps.Count + ", calls=" + answer.ToolCalls.Count() +
+                                ", errors=" + answer.ToolCalls.Count(call => call.IsError) +
+                                ", chars=" + answer.ToolCalls.Sum(call => (long)call.Result.Length) + ", limit=" + run.LimitReached);
+                }
 
                 Logger.Info("Chat request done: " + prefix + ", served=" + result.Model + ", stop=" + result.Stop +
                             ", request_id=" + result.RequestId + ", in=" + result.InputTokens +
@@ -601,6 +753,7 @@ namespace AIMarkdownPlusPlus.Chat
             _run = null;
             _timer.Stop();
             run.Answer.Text = run.Text;
+            run.Answer.Steps = run.Steps;
             run.Answer.State = ChatMessageState.Cancelled;
             run.Cancellation.Cancel();
             RenderFinal(run.Answer);
@@ -697,6 +850,26 @@ namespace AIMarkdownPlusPlus.Chat
             });
         }
 
+        /// <summary>도구 호출 하나가 끝났다. 답 말풍선의 도구 목록에 더한다.</summary>
+        private void PostTool(Run run, ToolCallRecord record, int index)
+        {
+            if (!ReferenceEquals(run, _run) || !_context.Web.IsReady) return;
+            _context.Web.Post("chat.tool", DescribeTool(run.Answer.Id, record, index));
+        }
+
+        private static object DescribeTool(string id, ToolCallRecord record, int index)
+        {
+            return new
+            {
+                id,
+                index,
+                name = record.Name,
+                summary = record.Summary,
+                error = record.IsError,
+                refs = record.References.Select(reference => new { label = reference.Label }).ToArray(),
+            };
+        }
+
         private void PostTurn(ChatMessage message)
         {
             if (_context.Web.IsReady) _context.Web.Post("chat.turn", Describe(message));
@@ -726,6 +899,7 @@ namespace AIMarkdownPlusPlus.Chat
                 state = message.StateName,
                 error = message.Error,
                 codeBlocks = message.CodeBlocks.Count,
+                tools = message.ToolCalls.Select((call, index) => DescribeTool(message.Id, call, index)).ToArray(),
             };
         }
     }

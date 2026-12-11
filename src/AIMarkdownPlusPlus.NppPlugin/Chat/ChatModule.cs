@@ -73,6 +73,15 @@ namespace AIMarkdownPlusPlus.Chat
                 string mode = (string)payload["mode"];
                 context.Ui.Post(() => _chat.UseCode(id, block, mode));
             });
+
+            // 도구 결과의 근거: 웹은 말풍선 ID와 순번만 보낸다. 경로는 호스트가 가진 기록에서 꺼낸다. Design Ref: workspace-chat §15.4
+            context.Web.On("chat.openRef", payload =>
+            {
+                string id = (string)payload["id"];
+                int index = (int?)payload["index"] ?? -1;
+                int reference = (int?)payload["ref"] ?? -1;
+                context.Ui.Post(() => _chat.OpenReference(id, index, reference));
+            });
         }
 
         /// <summary>설정 창의 [연결 확인]. 조립 지점(PluginRoot)이 설정 창에 넘긴다.</summary>

@@ -18,5 +18,12 @@ namespace AIMarkdownPlusPlus.Infrastructure.Abstractions
 
         /// <summary>URL이나 파일을 Windows 기본 프로그램으로 연다.</summary>
         void OpenExternal(string target);
+
+        /// <summary>
+        /// 파일을 Notepad++에서 열고(이미 열려 있으면 그 탭으로) 그 줄로 간다. 못 열면 false.
+        /// 경로 검사는 부르는 쪽이 WorkspacePath로 한다. Design Ref: workspace-chat §15.4
+        /// </summary>
+        /// <param name="line">1부터. 0이면 줄을 옮기지 않는다.</param>
+        bool OpenFile(string fullPath, int line);
     }
 }

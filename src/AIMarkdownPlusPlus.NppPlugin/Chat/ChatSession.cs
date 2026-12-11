@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AIMarkdownPlusPlus.Core.Providers;
+using AIMarkdownPlusPlus.Core.Tasks;
 using AIMarkdownPlusPlus.Infrastructure.Markdown;
 using Newtonsoft.Json.Linq;
 
@@ -16,6 +18,37 @@ namespace AIMarkdownPlusPlus.Chat
         Refused,
         Cancelled,
         Error,
+    }
+
+    /// <summary>도구 호출 하나와 그 결과. Design Ref: workspace-chat §15.4</summary>
+    public sealed class ToolCallRecord
+    {
+        public string Id { get; set; }
+
+        public string Name { get; set; }
+
+        public JObject Input { get; set; }
+
+        /// <summary>모델에게 돌려준 글(파일 내용이 들어 있을 수 있다).</summary>
+        public string Result { get; set; } = "";
+
+        public bool IsError { get; set; }
+
+        /// <summary>화면의 한 줄 요약.</summary>
+        public string Summary { get; set; } = "";
+
+        /// <summary>누르면 여는 근거(파일과 줄).</summary>
+        public IReadOnlyList<ToolReference> References { get; set; } = new ToolReference[0];
+    }
+
+    /// <summary>답 안에서 도구를 부른 차례 하나: 그때 받은 블록과 글, 부른 도구들.</summary>
+    public sealed class ToolStep
+    {
+        public string Text { get; set; } = "";
+
+        public JArray Raw { get; set; }
+
+        public List<ToolCallRecord> Calls { get; } = new List<ToolCallRecord>();
     }
 
     /// <summary>화면에 보이는 말풍선 하나.</summary>
@@ -43,8 +76,17 @@ namespace AIMarkdownPlusPlus.Chat
 
         public string Model { get; set; }
 
-        /// <summary>공급자가 돌려준 내용 블록. 끝까지 받은 답에만 있다.</summary>
+        /// <summary>공급자가 돌려준 내용 블록(마지막 차례의 것). 끝까지 받은 답에만 있다.</summary>
         public JArray Raw { get; set; }
+
+        /// <summary>
+        /// 마지막 답 앞에 도구를 부른 차례들. 없으면 비어 있다. Text는 모든 차례의 글을 이은 것이다.
+        /// Design Ref: workspace-chat §15.4
+        /// </summary>
+        public List<ToolStep> Steps { get; set; } = new List<ToolStep>();
+
+        /// <summary>모든 차례의 도구 호출을 순서대로. 화면의 순번이 이 순서다.</summary>
+        public IEnumerable<ToolCallRecord> ToolCalls => Steps.SelectMany(step => step.Calls);
 
         /// <summary>질문에 붙인 문서와 선택 영역. 화면에는 이름과 줄 수만 보인다.</summary>
         public IReadOnlyList<ChatAttachment> Attachments { get; set; } = new ChatAttachment[0];
@@ -202,12 +244,21 @@ namespace AIMarkdownPlusPlus.Chat
                 if (!whole || empty) continue;
 
                 turns.Add(new ChatTurn(ChatRole.User, ChatContextBuilder.Compose(user.Attachments, user.Text)));
+                // 도구를 부른 차례도 받은 그대로 다시 넣는다. 앞부분을 고치지 않아야 캐시와 생각 블록이 유효하다.
+                foreach (ToolStep step in answer.Steps) turns.AddRange(StepTurns(step, answer.Provider));
                 turns.Add(new ChatTurn(ChatRole.Assistant, answer.Text, answer.Provider, answer.Raw));
             }
 
             // 앞의 질문에 붙인 문서도 다시 보낸다. 이어서 묻는 질문이 그 문서를 가리킬 수 있다.
             turns.Add(new ChatTurn(ChatRole.User, ChatContextBuilder.Compose(currentQuestion.Attachments, currentQuestion.Text)));
             return turns;
+        }
+
+        /// <summary>도구를 부른 차례 하나 → assistant 차례와 그 결과의 user 차례.</summary>
+        internal static IEnumerable<ChatTurn> StepTurns(ToolStep step, string provider)
+        {
+            yield return new ChatTurn(ChatRole.Assistant, step.Text, provider, step.Raw);
+            yield return ChatTurn.ForToolResults(step.Calls.Select(call => new ToolResult(call.Id, call.Result, call.IsError)).ToArray());
         }
 
         private string NextId()

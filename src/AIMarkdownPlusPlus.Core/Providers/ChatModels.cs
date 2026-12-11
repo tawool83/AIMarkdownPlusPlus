@@ -13,6 +13,59 @@ namespace AIMarkdownPlusPlus.Core.Providers
         Assistant,
     }
 
+    /// <summary>모델에게 알려 주는 도구 하나. Design Ref: workspace-chat §15.2</summary>
+    public sealed class ToolDefinition
+    {
+        public ToolDefinition(string name, string description, JObject inputSchema)
+        {
+            Name = name;
+            Description = description;
+            InputSchema = inputSchema;
+        }
+
+        public string Name { get; }
+
+        public string Description { get; }
+
+        /// <summary>JSON Schema. additionalProperties: false로 쓴다(strict).</summary>
+        public JObject InputSchema { get; }
+    }
+
+    /// <summary>모델이 부른 도구 하나.</summary>
+    public sealed class ToolCall
+    {
+        public ToolCall(string id, string name, JObject input)
+        {
+            Id = id;
+            Name = name;
+            Input = input;
+        }
+
+        public string Id { get; }
+
+        public string Name { get; }
+
+        /// <summary>입력. 공급자가 읽지 못했으면 null(오류 결과를 돌려준다).</summary>
+        public JObject Input { get; }
+    }
+
+    /// <summary>도구 호출 하나의 결과. 호출과 같은 순서로 돌려준다.</summary>
+    public sealed class ToolResult
+    {
+        public ToolResult(string toolUseId, string content, bool isError)
+        {
+            ToolUseId = toolUseId;
+            Content = content ?? "";
+            IsError = isError;
+        }
+
+        public string ToolUseId { get; }
+
+        public string Content { get; }
+
+        public bool IsError { get; }
+    }
+
     /// <summary>대화의 한 차례.</summary>
     public sealed class ChatTurn
     {
@@ -23,6 +76,15 @@ namespace AIMarkdownPlusPlus.Core.Providers
             Provider = provider;
             Raw = raw;
         }
+
+        /// <summary>도구 결과만 담은 user 차례.</summary>
+        public static ChatTurn ForToolResults(IReadOnlyList<ToolResult> results)
+        {
+            return new ChatTurn(ChatRole.User, "") { ToolResults = results };
+        }
+
+        /// <summary>user 차례가 도구 결과일 때만 있다. 이 차례 바로 앞의 assistant 차례가 도구를 불렀다.</summary>
+        public IReadOnlyList<ToolResult> ToolResults { get; private set; }
 
         public ChatRole Role { get; }
 
@@ -48,6 +110,9 @@ namespace AIMarkdownPlusPlus.Core.Providers
         public IReadOnlyList<ChatTurn> Turns { get; set; }
 
         public int MaxTokens { get; set; }
+
+        /// <summary>쓸 수 있는 도구. 비어 있으면 도구 없이 묻는다.</summary>
+        public IReadOnlyList<ToolDefinition> Tools { get; set; }
     }
 
     public enum StopKind
@@ -55,6 +120,8 @@ namespace AIMarkdownPlusPlus.Core.Providers
         Completed,
         MaxTokens,
         Refused,
+        /// <summary>도구를 불렀다. ToolCalls를 돌리고 결과를 붙여 다시 묻는다.</summary>
+        ToolUse,
     }
 
     public sealed class ChatResult
@@ -64,6 +131,9 @@ namespace AIMarkdownPlusPlus.Core.Providers
         public string Text { get; set; } = "";
 
         public JArray Raw { get; set; }
+
+        /// <summary>Stop이 ToolUse일 때 부른 도구들. 블록의 순서대로.</summary>
+        public List<ToolCall> ToolCalls { get; } = new List<ToolCall>();
 
         /// <summary>답을 만든 모델. 요청한 모델과 다를 수 있다(공급자가 다른 모델로 넘겼을 때).</summary>
         public string Model { get; set; }

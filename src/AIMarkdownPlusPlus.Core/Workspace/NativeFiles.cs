@@ -14,6 +14,12 @@ namespace AIMarkdownPlusPlus.Core.Workspace
         /// <summary>다른 곳을 가리키는 링크(심볼릭 링크, 정션)인지.</summary>
         public bool IsLink;
 
+        /// <summary>파일 크기(바이트). 폴더는 0.</summary>
+        public long Size;
+
+        /// <summary>마지막으로 고친 시각(UTC).</summary>
+        public DateTime LastWriteUtc;
+
         public bool IsDirectory => (Attributes & FileAttributes.Directory) != 0;
     }
 
@@ -137,6 +143,8 @@ namespace AIMarkdownPlusPlus.Core.Workspace
                 Name = data.FileName,
                 Attributes = attributes,
                 IsLink = reparse && (data.ReparseTag == SymbolicLinkTag || data.ReparseTag == MountPointTag),
+                Size = ((long)data.FileSizeHigh << 32) | data.FileSizeLow,
+                LastWriteUtc = DateTime.FromFileTimeUtc(((long)data.LastWriteTimeHigh << 32) | data.LastWriteTimeLow),
             };
         }
     }

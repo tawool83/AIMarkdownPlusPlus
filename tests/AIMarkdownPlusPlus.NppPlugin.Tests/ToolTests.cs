@@ -1,0 +1,277 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using AIMarkdownPlusPlus.Core.Providers;
+using AIMarkdownPlusPlus.Core.Tasks;
+using AIMarkdownPlusPlus.Core.Workspace;
+using Newtonsoft.Json.Linq;
+using Xunit;
+
+namespace AIMarkdownPlusPlus.NppPlugin.Tests
+{
+    /// <summary>Design Ref: workspace-chat §15.3, §15.5 - 작업 폴더를 읽는 도구. 폴더 밖과 문서가 아닌 것은 읽지 않는다.</summary>
+    public sealed class WorkspaceToolTests : TempFolderTests
+    {
+        private readonly string _root;
+        private readonly WorkspaceTools _tools;
+
+        public WorkspaceToolTests()
+        {
+            _root = MakeFolder("notes");
+            Write("db/장애-2026.md", "# 장애 기록\n\nDB 장애가 났다.\n복구했다.\n");
+            Write("db/tuning.txt", "index tuning\nquery plan\n");
+            Write("readme.md", "첫 줄\n장애 대응 절차는 db 폴더에\n");
+            Write("image.png", "not a document");
+            Write(".git/notes.md", "장애 숨은 폴더");
+            Write("secret.md", "장애 숨김 파일");
+            File.SetAttributes(Path.Combine(_root, "secret.md"), FileAttributes.Hidden);
+
+            WorkspacePath workspace;
+            string reason;
+            Assert.True(WorkspacePath.TryCreate(_root, out workspace, out reason));
+            _tools = new WorkspaceTools(workspace);
+        }
+
+        private void Write(string relative, string text, Encoding encoding = null)
+        {
+            string path = Path.Combine(_root, relative.Replace('/', '\\'));
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, text, encoding ?? new UTF8Encoding(false));
+        }
+
+        private ToolOutcome Run(string name, object input)
+        {
+            return _tools.Run(name, JObject.FromObject(input), CancellationToken.None);
+        }
+
+        [Fact]
+        public void The_definitions_are_strict_schemas()
+        {
+            Assert.Equal(new[] { "list_files", "search_text", "read_file" }, WorkspaceTools.Definitions.Select(tool => tool.Name));
+            foreach (ToolDefinition tool in WorkspaceTools.Definitions)
+            {
+                Assert.Equal("object", (string)tool.InputSchema["type"]);
+                Assert.False((bool)tool.InputSchema["additionalProperties"]);
+            }
+        }
+
+        [Fact]
+        public void Listing_shows_only_visible_documents()
+        {
+            ToolOutcome outcome = Run("list_files", new { });
+
+            Assert.False(outcome.IsError);
+            Assert.Contains("db/장애-2026.md", outcome.Content);
+            Assert.Contains("db/tuning.txt", outcome.Content);
+            Assert.Contains("readme.md", outcome.Content);
+            Assert.DoesNotContain("image.png", outcome.Content);
+            Assert.DoesNotContain(".git", outcome.Content);
+            Assert.DoesNotContain("secret.md", outcome.Content);
+            Assert.Equal("문서 3개", outcome.Summary);
+        }
+
+        [Fact]
+        public void Listing_can_be_narrowed_by_folder_and_pattern()
+        {
+            Assert.Equal("문서 2개", Run("list_files", new { path = "db" }).Summary);
+            Assert.Equal("문서 1개", Run("list_files", new { pattern = "*.txt" }).Summary);
+            Assert.Equal("문서 1개", Run("list_files", new { pattern = "장애" }).Summary);
+        }
+
+        [Theory]
+        [InlineData("..")]
+        [InlineData("..\\..")]
+        [InlineData("C:\\Windows")]
+        [InlineData("\\\\server\\share")]
+        [InlineData(".git")]
+        public void Paths_outside_the_folder_are_refused(string path)
+        {
+            Assert.True(Run("list_files", new { path }).IsError);
+            Assert.True(Run("read_file", new { path = path + "\\x.md" }).IsError);
+            Assert.True(Run("search_text", new { query = "장애", path }).IsError);
+        }
+
+        [Fact]
+        public void Search_finds_lines_with_their_place_and_references()
+        {
+            ToolOutcome outcome = Run("search_text", new { query = "장애" });
+
+            Assert.False(outcome.IsError);
+            Assert.StartsWith("3건, 파일 2개", outcome.Content);
+            Assert.Contains("db/장애-2026.md:1: # 장애 기록", outcome.Content);
+            Assert.Contains("db/장애-2026.md:3: DB 장애가 났다.", outcome.Content);
+            Assert.Contains("readme.md:2:", outcome.Content);
+            Assert.DoesNotContain("숨은", outcome.Content);
+            Assert.DoesNotContain("숨김", outcome.Content);
+            Assert.Equal(new[] { "db/장애-2026.md:1", "db/장애-2026.md:3", "readme.md:2" }, outcome.References.Select(item => item.Label));
+            Assert.Equal("\"장애\" → 3건 (파일 2개)", outcome.Summary);
+        }
+
+        [Fact]
+        public void Search_takes_a_regex_a_case_option_and_a_single_file()
+        {
+            Assert.StartsWith("2건", Run("search_text", new { query = "^(index|query) ", regex = true }).Content);
+            Assert.StartsWith("1건", Run("search_text", new { query = "DB", case_sensitive = true, path = "db/장애-2026.md" }).Content);
+            Assert.StartsWith("0건", Run("search_text", new { query = "db", case_sensitive = true, path = "db/장애-2026.md" }).Content);
+
+            ToolOutcome bad = Run("search_text", new { query = "(", regex = true });
+            Assert.True(bad.IsError);
+            Assert.Contains("정규식", bad.Content);
+        }
+
+        [Fact]
+        public void Search_stops_at_the_match_limit()
+        {
+            Write("many.md", string.Join("\n", Enumerable.Range(1, 150).Select(i => "hit " + i)));
+
+            ToolOutcome outcome = Run("search_text", new { query = "hit" });
+
+            Assert.StartsWith(WorkspaceTools.MaxMatches + "건", outcome.Content);
+            Assert.Contains("멈췄다", outcome.Content);
+            Assert.Equal(WorkspaceTools.MaxReferences, outcome.References.Count);
+        }
+
+        [Fact]
+        public void Reading_numbers_the_lines_and_says_where_to_continue()
+        {
+            Write("long.md", string.Join("\n", Enumerable.Range(1, 1000).Select(i => "line " + i)));
+
+            ToolOutcome first = Run("read_file", new { path = "long.md" });
+            Assert.StartsWith("long.md (전체 1000줄) 1~400줄", first.Content);
+            Assert.Contains("    1| line 1\n", first.Content);
+            Assert.Contains("start_line=401", first.Content);
+            Assert.Equal("long.md:1", first.References.Single().Label);
+
+            ToolOutcome middle = Run("read_file", new { path = "long.md", start_line = 990, end_line = 2000 });
+            Assert.StartsWith("long.md (전체 1000줄) 990~1000줄", middle.Content);
+            Assert.DoesNotContain("start_line=", middle.Content);
+
+            Assert.True(Run("read_file", new { path = "long.md", start_line = 5000 }).IsError);
+        }
+
+        [Fact]
+        public void Only_visible_documents_can_be_read()
+        {
+            Assert.True(Run("read_file", new { path = "image.png" }).IsError);
+            Assert.True(Run("read_file", new { path = "secret.md" }).IsError);
+            Assert.True(Run("read_file", new { path = "nothing.md" }).IsError);
+            Assert.True(Run("read_file", new { path = "" }).IsError);
+            Assert.False(Run("read_file", new { path = "db\\tuning.txt" }).IsError);
+        }
+
+        [Fact]
+        public void Unknown_tools_and_missing_input_are_errors_not_exceptions()
+        {
+            Assert.True(_tools.Run("delete_everything", new JObject(), CancellationToken.None).IsError);
+            Assert.True(_tools.Run("read_file", null, CancellationToken.None).IsError);
+            Assert.True(Run("search_text", new { query = "" }).IsError);
+        }
+
+        [Fact]
+        public void Files_are_decoded_like_Notepad_plus_plus()
+        {
+            Write("bom.md", "BOM 한글", new UTF8Encoding(true));
+            Write("ansi.txt", "ANSI 한글", Encoding.Default);
+            Write("utf16.md", "UTF16 한글", Encoding.Unicode);
+
+            Assert.Contains("BOM 한글", Run("read_file", new { path = "bom.md" }).Content);
+            Assert.Contains("ANSI 한글", Run("read_file", new { path = "ansi.txt" }).Content);
+            Assert.Contains("UTF16 한글", Run("read_file", new { path = "utf16.md" }).Content);
+            // 문화권 비교는 폭 없는 문자를 무시하므로 서수로 본다.
+            Assert.Equal(-1, Run("read_file", new { path = "bom.md" }).Content.IndexOf('\uFEFF'));
+        }
+
+        [Fact]
+        public void A_junction_inside_the_folder_is_not_followed()
+        {
+            string outside = MakeFolder("outside");
+            File.WriteAllText(Path.Combine(outside, "leak.md"), "장애 바깥");
+            if (!TryMakeJunction(Path.Combine(_root, "link"), outside)) return;
+
+            Assert.DoesNotContain("바깥", Run("search_text", new { query = "장애" }).Content);
+            Assert.True(Run("read_file", new { path = "link/leak.md" }).IsError);
+        }
+
+        [Fact]
+        public void Cancelling_stops_a_search()
+        {
+            var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+
+            Assert.ThrowsAny<OperationCanceledException>(
+                () => _tools.Run("search_text", JObject.FromObject(new { query = "x" }), cancellation.Token));
+        }
+    }
+
+    /// <summary>Design Ref: workspace-chat §15.2 - 공급자 요청의 도구 모양.</summary>
+    public class ToolRequestTests
+    {
+        private static ChatRequest ToolRequest()
+        {
+            var call = JArray.Parse(
+                "[{\"type\":\"text\",\"text\":\"찾아볼게요\"},{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"search_text\",\"input\":{\"query\":\"장애\"}}]");
+            return new ChatRequest
+            {
+                Model = "claude-opus-5-5",
+                MaxTokens = 1000,
+                Tools = WorkspaceTools.Definitions,
+                Turns = new[]
+                {
+                    new ChatTurn(ChatRole.User, "장애 메모 찾아줘"),
+                    new ChatTurn(ChatRole.Assistant, "찾아볼게요", "claude", call),
+                    ChatTurn.ForToolResults(new[] { new ToolResult("toolu_1", "1건", false), new ToolResult("toolu_2", "없음", true) }),
+                },
+            };
+        }
+
+        [Fact]
+        public void Claude_gets_strict_tools_and_result_blocks_only()
+        {
+            JObject body = ClaudeProvider.BuildBody(ToolRequest());
+
+            JArray tools = (JArray)body["tools"];
+            Assert.Equal(3, tools.Count);
+            Assert.True((bool)tools[0]["strict"]);
+            Assert.NotNull(tools[0]["input_schema"]);
+            Assert.Null(body["tool_choice"]);
+            Assert.Null(tools[0]["eager_input_streaming"]);
+
+            JArray messages = (JArray)body["messages"];
+            Assert.Equal("tool_use", (string)messages[1]["content"][1]["type"]);   // 받은 블록 그대로
+            JArray results = (JArray)messages[2]["content"];
+            Assert.Equal("user", (string)messages[2]["role"]);
+            Assert.All(results, block => Assert.Equal("tool_result", (string)block["type"]));
+            Assert.Equal("toolu_1", (string)results[0]["tool_use_id"]);
+            Assert.Equal("1건", (string)results[0]["content"]);
+            Assert.Null(results[0]["is_error"]);
+            Assert.True((bool)results[1]["is_error"]);
+        }
+
+        [Fact]
+        public void A_request_without_tools_has_no_tools_field()
+        {
+            ChatRequest request = ToolRequest();
+            request.Tools = null;
+
+            Assert.Null(ClaudeProvider.BuildBody(request)["tools"]);
+        }
+
+        [Fact]
+        public void The_OpenAI_compatible_body_leaves_tool_turns_out()
+        {
+            ChatRequest request = ToolRequest();
+            var turns = request.Turns.ToList();
+            turns.Add(new ChatTurn(ChatRole.Assistant, "찾아볼게요\n\n1건 있습니다", "claude"));
+            turns.Add(new ChatTurn(ChatRole.User, "고마워"));
+            request.Turns = turns;
+
+            JObject body = OpenAiCompatibleProvider.BuildBody(request);
+
+            Assert.Null(body["tools"]);
+            Assert.Equal(new[] { "user", "assistant", "user" }, body["messages"].Select(message => (string)message["role"]));
+            Assert.Equal("찾아볼게요\n\n1건 있습니다", (string)body["messages"][1]["content"]);
+        }
+    }
+}

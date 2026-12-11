@@ -7,6 +7,7 @@ using AIMarkdownPlusPlus.Core.Providers;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
+using Newtonsoft.Json.Linq;
 
 namespace AIMarkdownPlusPlus.Chat
 {
@@ -29,6 +30,9 @@ namespace AIMarkdownPlusPlus.Chat
 
         /// <summary>이 PC 안의 서버(Ollama, LM Studio)인가. 오류 안내가 달라진다.</summary>
         public bool Local { get; set; }
+
+        /// <summary>작업 폴더의 도구를 줄 수 있는가. OpenAI 호환은 module-14까지 false. Design Ref: workspace-chat §15.2</summary>
+        public bool SupportsTools { get; set; }
 
         /// <summary>공급자를 만든다. 평문 키는 이때 풀어서 공급자에게만 넘긴다.</summary>
         public Func<IAiProvider> Create { get; set; }
@@ -79,6 +83,7 @@ namespace AIMarkdownPlusPlus.Chat
                     Name = SmokeProvider.ProviderName,
                     DisplayName = "Smoke",
                     Model = "smoke-model",
+                    SupportsTools = true,
                     Create = () => new SmokeProvider(),
                 };
             }
@@ -105,6 +110,7 @@ namespace AIMarkdownPlusPlus.Chat
                 DisplayName = "Claude",
                 Model = settings.ClaudeModel,
                 NoticeTarget = ClaudeHost,
+                SupportsTools = true,
             };
 
             string cipher;
@@ -286,8 +292,34 @@ namespace AIMarkdownPlusPlus.Chat
 
         public string Name => ProviderName;
 
+        /// <summary>smoke에서 부르는 도구. 작업 폴더가 있으면 한 번 찾아 본다.</summary>
+        public const string ToolQuery = "Smoke";
+
         public async Task<ChatResult> StreamAsync(ChatRequest request, IChatStreamSink sink, CancellationToken cancellation)
         {
+            // 도구가 있고 아직 결과를 받지 않았으면 search_text를 한 번 부른다. Design Ref: workspace-chat §15.5
+            bool answered = request.Turns.Count > 0 && request.Turns[request.Turns.Count - 1].ToolResults != null;
+            if (request.Tools != null && request.Tools.Count > 0 && !answered)
+            {
+                const string intro = "작업 폴더를 찾아 보겠습니다.";
+                sink.OnText(intro);
+                await Task.Delay(40, cancellation).ConfigureAwait(false);
+                var input = new JObject { ["query"] = ToolQuery };
+                var result = new ChatResult
+                {
+                    Stop = StopKind.ToolUse,
+                    Text = intro,
+                    Model = request.Model,
+                    Raw = new JArray
+                    {
+                        new JObject { ["type"] = "text", ["text"] = intro },
+                        new JObject { ["type"] = "tool_use", ["id"] = "toolu_smoke", ["name"] = "search_text", ["input"] = input },
+                    },
+                };
+                result.ToolCalls.Add(new ToolCall("toolu_smoke", "search_text", input));
+                return result;
+            }
+
             sink.OnThinking(true);
             await Task.Delay(150, cancellation).ConfigureAwait(false);
             sink.OnThinking(false);

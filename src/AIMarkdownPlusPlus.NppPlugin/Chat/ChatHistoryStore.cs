@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using AIMarkdownPlusPlus.Core.Providers;
+using AIMarkdownPlusPlus.Core.Tasks;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using Newtonsoft.Json;
@@ -124,6 +125,8 @@ namespace AIMarkdownPlusPlus.Chat
                             .ToArray();
                     }
                     message.OutputTokens = (long?)turn["outputTokens"] ?? 0;
+                    var steps = turn["steps"] as JArray;
+                    if (steps != null) message.Steps = steps.OfType<JObject>().Select(ReadStep).ToList();
                 }
 
                 if (!session.IsWellFormed)
@@ -187,6 +190,7 @@ namespace AIMarkdownPlusPlus.Chat
                 if (message.Provider != null) turn["provider"] = message.Provider;
                 if (message.Model != null) turn["model"] = message.Model;
                 if (message.Raw != null) turn["raw"] = message.Raw;
+                if (message.Steps.Count > 0) turn["steps"] = new JArray(message.Steps.Select(DescribeStep));
                 if (message.InputTokens > 0 || message.OutputTokens > 0)
                 {
                     turn["inputTokens"] = message.InputTokens;
@@ -194,6 +198,52 @@ namespace AIMarkdownPlusPlus.Chat
                 }
             }
             return turn;
+        }
+
+        /// <summary>도구를 부른 차례. 도구 결과(파일 내용)도 평문으로 남는다(첨부와 같다). Design Ref: workspace-chat §15.4</summary>
+        private static JObject DescribeStep(ToolStep step)
+        {
+            return new JObject
+            {
+                ["text"] = step.Text,
+                ["raw"] = step.Raw,
+                ["calls"] = new JArray(step.Calls.Select(call => new JObject
+                {
+                    ["id"] = call.Id,
+                    ["name"] = call.Name,
+                    ["input"] = call.Input,
+                    ["result"] = call.Result,
+                    ["isError"] = call.IsError,
+                    ["summary"] = call.Summary,
+                    ["refs"] = new JArray(call.References.Select(reference => new JObject
+                    {
+                        ["path"] = reference.Path,
+                        ["line"] = reference.Line,
+                    })),
+                })),
+            };
+        }
+
+        private static ToolStep ReadStep(JObject record)
+        {
+            var step = new ToolStep { Text = (string)record["text"] ?? "", Raw = record["raw"] as JArray };
+            foreach (JObject call in (record["calls"] as JArray ?? new JArray()).OfType<JObject>())
+            {
+                step.Calls.Add(new ToolCallRecord
+                {
+                    Id = (string)call["id"],
+                    Name = (string)call["name"],
+                    Input = call["input"] as JObject,
+                    Result = (string)call["result"] ?? "",
+                    IsError = (bool?)call["isError"] == true,
+                    Summary = (string)call["summary"] ?? "",
+                    References = (call["refs"] as JArray ?? new JArray()).OfType<JObject>()
+                        .Select(item => new ToolReference((string)item["path"], (int?)item["line"] ?? 0))
+                        .Where(item => !string.IsNullOrEmpty(item.Path))
+                        .ToArray(),
+                });
+            }
+            return step;
         }
 
         private JObject ReadRecord(string folderKey, string id)

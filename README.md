@@ -136,6 +136,10 @@ HTML과 PDF 내보내기, AI 메뉴 항목 숨기기. 설치된 Notepad++는 건
 $env:AIMDPP_SMOKE_AI = 'fake'
 .\scripts\smoke-test.ps1 -NppDir <폴더> -SettingsJson '{"AiEnabled":true}' -Expect 'Smoke chat: mode=fake, turns=2, last=completed'
 
+# 작업 폴더를 주면 가짜 공급자가 search_text를 한 번 부르고, 답 위에 접힌 도구 목록과 근거(파일:줄)가 생긴다
+.\scripts\smoke-test.ps1 -NppDir <폴더> -SettingsJson '{"AiEnabled":true,"WorkFolder":"<저장소 경로>\\tests\\samples"}' `
+    -Expect 'Smoke chat: mode=fake, turns=2, last=completed, .*tools=1, toolRefs=[1-9]'
+
 # 틀린 키로 실제 Claude 서버를 한 번 부른다 (Notepad++ 안에서의 TLS 연결과 401 처리 확인. 인터넷 필요)
 $env:AIMDPP_SMOKE_AI = 'badkey'
 .\scripts\smoke-test.ps1 -NppDir <폴더> -SettingsJson '{"AiEnabled":true}' -Expect 'Smoke chat: mode=badkey, turns=2, last=error'

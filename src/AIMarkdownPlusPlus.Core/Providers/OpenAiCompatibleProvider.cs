@@ -69,8 +69,15 @@ namespace AIMarkdownPlusPlus.Core.Providers
             {
                 messages.Add(new JObject { ["role"] = "system", ["content"] = request.System });
             }
-            foreach (ChatTurn turn in request.Turns ?? new ChatTurn[0])
+            IReadOnlyList<ChatTurn> turns = request.Turns ?? new ChatTurn[0];
+            for (int i = 0; i < turns.Count; i++)
             {
+                ChatTurn turn = turns[i];
+                // 도구 차례(도구를 부른 assistant 차례와 그 결과)는 보내지 않는다. 글로 된 답만으로 이어진다.
+                // 도구 호출은 module-14에서 붙인다. Design Ref: workspace-chat §15.2
+                if (turn.ToolResults != null) continue;
+                if (turn.Role == ChatRole.Assistant && i + 1 < turns.Count && turns[i + 1].ToolResults != null) continue;
+
                 messages.Add(new JObject
                 {
                     ["role"] = turn.Role == ChatRole.User ? "user" : "assistant",
