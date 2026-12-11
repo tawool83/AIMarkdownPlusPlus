@@ -330,12 +330,25 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         [InlineData("a.md", true)]
         [InlineData("A.MARKDOWN", true)]
         [InlineData("notes.txt", true)]
+        [InlineData("schema.SQL", true)]
         [InlineData("a.mdx", false)]
         [InlineData("md", false)]
         [InlineData("a.png", false)]
         public void Documents_are_recognized_by_extension(string name, bool expected)
         {
             Assert.Equal(expected, WorkspaceScanner.IsDocument(name));
+        }
+
+        [Fact]
+        public void Documents_are_counted_with_the_extensions_given()
+        {
+            string root = MakeFolder("typed");
+            MakeFile(root, "a.md");
+            MakeFile(root, "b.sql");
+            MakeFile(root, "c.csv");
+
+            Assert.Equal(2, WorkspaceScanner.Scan(root, CancellationToken.None).DocumentCount);
+            Assert.Equal(1, WorkspaceScanner.Scan(root, CancellationToken.None, types: AIMarkdownPlusPlus.Core.Tasks.ToolFileTypes.Parse("csv")).DocumentCount);
         }
     }
 
@@ -508,6 +521,18 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Equal(2, (int)state["documentCount"]);
             Assert.False((bool)state["scanning"]);
             Assert.False((bool)state["truncated"]);
+        }
+
+        [Fact]
+        public void Changing_the_AI_extensions_counts_the_documents_again()
+        {
+            _dialogs.FolderToPick = _folder;
+            NewController().Pick();
+            Assert.Equal(2, (int)_web.Last("chat.workspace")["documentCount"]);
+
+            _settings.Update(settings => settings.ToolFileExtensions = "png");
+
+            Assert.Equal(1, (int)_web.Last("chat.workspace")["documentCount"]);
         }
 
         [Fact]

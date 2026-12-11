@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
+using AIMarkdownPlusPlus.Core.Tasks;
 
 namespace AIMarkdownPlusPlus.Core.Workspace
 {
@@ -51,13 +52,10 @@ namespace AIMarkdownPlusPlus.Core.Workspace
 
         private const FileAttributes Excluded = FileAttributes.Hidden | FileAttributes.System;
 
-        /// <summary>문서로 세는 파일인지. 확장자로만 판단한다.</summary>
+        /// <summary>기본 확장자(ToolFileTypes.Default)로 문서인지. 확장자로만 판단한다.</summary>
         public static bool IsDocument(string fileName)
         {
-            string extension = Path.GetExtension(fileName ?? "");
-            return string.Equals(extension, ".md", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(extension, ".markdown", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(extension, ".txt", StringComparison.OrdinalIgnoreCase);
+            return ToolFileTypes.DefaultTypes.Includes(fileName);
         }
 
         /// <summary>
@@ -65,8 +63,11 @@ namespace AIMarkdownPlusPlus.Core.Workspace
         /// 취소되면 OperationCanceledException을 던지고 부분 결과는 돌려주지 않는다.
         /// </summary>
         public static WorkspaceSummary Scan(
-            string root, CancellationToken cancellation, int maxFiles = DefaultMaxFiles, TimeSpan? timeLimit = null)
+            string root, CancellationToken cancellation, int maxFiles = DefaultMaxFiles, TimeSpan? timeLimit = null,
+            ToolFileTypes types = null)
         {
+            // 문서로 세는 확장자는 AI가 읽을 확장자 설정과 같다. Design Ref: workspace-chat §15.1
+            ToolFileTypes documentTypes = types ?? ToolFileTypes.DefaultTypes;
             if (string.IsNullOrEmpty(root)) return WorkspaceSummary.Missing;
 
             TimeSpan limit = timeLimit ?? DefaultTimeLimit;
@@ -110,7 +111,7 @@ namespace AIMarkdownPlusPlus.Core.Workspace
                     if (files >= maxFiles) return new WorkspaceSummary(true, files, documents, true, skipped);
 
                     files++;
-                    if (IsDocument(entry.Name)) documents++;
+                    if (documentTypes.Includes(entry.Name)) documents++;
                 }
             }
 

@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using AIMarkdownPlusPlus.Core.Tasks;
 using AIMarkdownPlusPlus.Core.Workspace;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
@@ -29,6 +30,9 @@ namespace AIMarkdownPlusPlus.Chat
         private string _unusablePath;
 
         private WorkspaceSummary _summary;
+
+        // 문서로 세는 확장자 설정. 바뀌면 다시 센다.
+        private string _documentTypes;
         private bool _scanning;
         private CancellationTokenSource _scanCancellation;
         private int _scanId;
@@ -48,7 +52,10 @@ namespace AIMarkdownPlusPlus.Chat
         {
             _context = context ?? throw new ArgumentNullException(nameof(context));
             _background = background ?? (action => Task.Run(action));
-            _scan = scan ?? ((root, cancellation) => WorkspaceScanner.Scan(root, cancellation));
+            // 문서 수는 AI가 읽을 확장자 설정으로 센다.
+            _scan = scan ?? ((root, cancellation) => WorkspaceScanner.Scan(
+                root, cancellation, types: ToolFileTypes.Parse(_context.Settings.Current.ToolFileExtensions)));
+            _documentTypes = context.Settings.Current.ToolFileExtensions;
 
             Load(context.Settings.Current.WorkFolder);
         }
@@ -131,7 +138,17 @@ namespace AIMarkdownPlusPlus.Chat
         public void OnSettingsChanged(PluginSettings settings)
         {
             string folder = (settings.WorkFolder ?? "").Trim();
-            if (IsCurrent(folder)) return;
+            if (IsCurrent(folder))
+            {
+                // 같은 폴더라도 문서로 세는 확장자가 바뀌었으면 다시 센다.
+                if (!string.Equals(_documentTypes, settings.ToolFileExtensions, StringComparison.Ordinal))
+                {
+                    _documentTypes = settings.ToolFileExtensions;
+                    if (_workspace != null) Refresh();
+                }
+                return;
+            }
+            _documentTypes = settings.ToolFileExtensions;
 
             bool hadWorkspace = _workspace != null;
             Load(folder);
