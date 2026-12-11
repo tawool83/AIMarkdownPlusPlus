@@ -186,9 +186,28 @@ body {
   border: 1px solid var(--border);
 }
 
-/* 답의 글은 지금은 글자 그대로 보여준다. 줄바꿈과 들여쓰기를 지킨다. */
-.turn-text {
+/* 질문은 글자 그대로 보여준다. 줄바꿈과 들여쓰기를 지킨다. 답은 Markdown(.markdown)이다. */
+.turn.user .turn-text {
   white-space: pre-wrap;
+}
+
+.turn-text.markdown > :first-child { margin-top: 0; }
+.turn-text.markdown > :last-child { margin-bottom: 0; }
+
+/* 답의 코드 블록 버튼은 셋이라 좁은 패널에서 줄을 넘길 수 있다 */
+.turn .code-toolbar {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* 불러오지 않은 이미지. 대체 문구만 보인다 */
+.turn img[data-blocked] {
+  display: inline-block;
+  padding: 2px 6px;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .turn-status {

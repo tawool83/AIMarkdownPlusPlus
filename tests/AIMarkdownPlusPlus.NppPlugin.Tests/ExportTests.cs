@@ -72,7 +72,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.StartsWith("<!DOCTYPE html>", html);
             Assert.Contains("<meta charset=\"UTF-8\">", html);
             Assert.Contains("<title>a.md</title>", html);
-            Assert.Contains("<main id=\"content\"><h1>제목</h1></main>", html);
+            Assert.Contains("<main id=\"content\" class=\"markdown\"><h1>제목</h1></main>", html);
             Assert.DoesNotContain("<link", html);
             Assert.DoesNotContain("<script", html);
             Assert.DoesNotContain("href=", html);
@@ -180,6 +180,9 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             public int GetLinesOnScreen() { return 40; }
             public int GetFirstVisibleDocLine() { return 0; }
             public void SetFirstVisibleDocLine(int line) { }
+            public bool HasSelection() { return false; }
+            public string GetLineEnding() { return "\r\n"; }
+            public bool InsertText(string text, bool replaceSelection) { return true; }
         }
 
         private sealed class FakeWeb : IWebBridge

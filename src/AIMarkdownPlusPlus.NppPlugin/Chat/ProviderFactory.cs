@@ -143,7 +143,10 @@ namespace AIMarkdownPlusPlus.Chat
     internal sealed class SmokeProvider : IAiProvider
     {
         public const string ProviderName = "smoke";
-        public const string Answer = "This is a streamed answer from the smoke provider. 스트리밍 확인용 답변입니다.";
+        /// <summary>Markdown 표시와 코드 블록을 확인할 수 있게 제목, 목록, 코드 블록을 담는다.</summary>
+        public const string Answer =
+            "## Smoke answer\n\nThis is a **streamed** answer from the smoke provider. 스트리밍 확인용 답변입니다.\n\n" +
+            "- one\n- two\n\n```powershell\nGet-Date\nWrite-Output \"done\"\n```\n\n<script>alert(1)</script> stays as text.\n";
 
         public string Name => ProviderName;
 

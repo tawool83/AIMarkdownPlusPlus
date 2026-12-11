@@ -27,5 +27,18 @@ namespace AIMarkdownPlusPlus.Infrastructure.Abstractions
         /// 문서 끝에 가까우면 에디터가 갈 수 있는 데까지만 간다.
         /// </summary>
         void SetFirstVisibleDocLine(int line);
+
+        /// <summary>선택한 영역이 있는가.</summary>
+        bool HasSelection();
+
+        /// <summary>문서의 줄바꿈: "\r\n", "\n", "\r".</summary>
+        string GetLineEnding();
+
+        /// <summary>
+        /// 글을 넣는다. replaceSelection이 true면 선택 영역을 바꾸고, false면 선택을 풀고 커서 위치에 넣는다.
+        /// Ctrl+Z 한 번에 되돌아간다. 읽기 전용 문서면 아무것도 하지 않고 false.
+        /// Design Ref: workspace-chat §14.9 코드 블록의 동작
+        /// </summary>
+        bool InsertText(string text, bool replaceSelection);
     }
 }

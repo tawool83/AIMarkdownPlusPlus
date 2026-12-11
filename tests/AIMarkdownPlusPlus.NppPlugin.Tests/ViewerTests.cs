@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
+using AIMarkdownPlusPlus.Infrastructure.Markdown;
 using AIMarkdownPlusPlus.Infrastructure.Web;
 using AIMarkdownPlusPlus.Viewer;
 using Xunit;

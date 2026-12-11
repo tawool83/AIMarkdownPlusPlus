@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using AIMarkdownPlusPlus.Core.Providers;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
+using AIMarkdownPlusPlus.Infrastructure.Markdown;
 using AIMarkdownPlusPlus.Infrastructure.Modules;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
 
@@ -38,6 +39,9 @@ namespace AIMarkdownPlusPlus.Chat
 
             public ChatMessage Answer;
             public ProviderSetup Setup;
+
+            /// <summary>받는 중의 HTML 변환이 백그라운드에서 돌고 있다. 그동안 온 조각은 다음 차례에 한꺼번에 그린다.</summary>
+            public bool Rendering;
             public CancellationTokenSource Cancellation = new CancellationTokenSource();
             public Stopwatch Clock = Stopwatch.StartNew();
 
@@ -82,6 +86,7 @@ namespace AIMarkdownPlusPlus.Chat
         private readonly Func<PluginSettings, ProviderSetup> _resolve;
         private readonly Action<Action> _background;
         private readonly ChatSession _session = new ChatSession();
+        private readonly ChatRenderer _renderer = new ChatRenderer();
         private readonly IUiTimer _timer;
         private Run _run;
 
@@ -146,6 +151,82 @@ namespace AIMarkdownPlusPlus.Chat
 
             PostConversation();
             Send(question);
+        }
+
+        /// <summary>길이 한도에서 끊긴 마지막 답을 이어 받는다. Design Ref: workspace-chat §14.9</summary>
+        public void Continue()
+        {
+            ChatMessage last = _session.Last;
+            if (_run != null || last == null || last.State != ChatMessageState.MaxTokens) return;
+
+            Send(ChatText.ContinuePrompt);
+        }
+
+        /// <summary>
+        /// 답의 코드 블록을 복사하거나 에디터에 넣는다. 웹은 순번만 보내고, 글은 이 대화가 가진 목록에서 꺼낸다.
+        /// 결과는 chat.codeResult로 알린다. Design Ref: workspace-chat §14.9 코드 블록의 동작 (FR-16)
+        /// </summary>
+        public void UseCode(string turnId, int blockIndex, string mode)
+        {
+            ChatMessage answer = turnId == null ? null : _session.Find(turnId);
+            if (answer == null || answer.Role != ChatRole.Assistant || answer.State == ChatMessageState.Streaming ||
+                blockIndex < 0 || blockIndex >= answer.CodeBlocks.Count ||
+                (mode != "copy" && mode != "insert" && mode != "replace"))
+            {
+                Logger.Info("Chat: ignored a code action for a block that does not exist");
+                return;
+            }
+
+            string code = answer.CodeBlocks[blockIndex].Text;
+            string problem = null;
+
+            if (mode == "copy")
+            {
+                try
+                {
+                    _context.Clipboard.SetText(WithLineEnding(code, "\r\n"));
+                }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException || ex is InvalidOperationException)
+                {
+                    problem = "복사하지 못했습니다";
+                    Logger.Info("Chat: copying a code block failed: " + ex.GetType().Name);
+                }
+            }
+            else
+            {
+                bool replace = mode == "replace";
+                if (replace && !_context.Editor.HasSelection())
+                {
+                    problem = "선택한 영역이 없습니다";
+                }
+                else if (!_context.Editor.InsertText(WithLineEnding(code, _context.Editor.GetLineEnding()), replace))
+                {
+                    problem = "읽기 전용 문서입니다";
+                }
+            }
+
+            if (_context.Web.IsReady)
+            {
+                _context.Web.Post("chat.codeResult", new { id = turnId, block = blockIndex, mode, ok = problem == null, message = problem });
+            }
+        }
+
+        /// <summary>답 안의 링크를 기본 브라우저로 연다. http, https, mailto만.</summary>
+        public void OpenLink(string href)
+        {
+            if (!LinkPolicy.IsAllowed(href))
+            {
+                Logger.Info("Chat: ignored a link with a scheme that is not allowed");
+                return;
+            }
+            _context.Host.OpenExternal(href);
+        }
+
+        /// <summary>줄바꿈을 문서의 방식으로 맞춘다.</summary>
+        internal static string WithLineEnding(string text, string lineEnding)
+        {
+            string unified = (text ?? "").Replace("\r\n", "\n").Replace('\r', '\n');
+            return lineEnding == "\n" ? unified : unified.Replace("\n", lineEnding);
         }
 
         /// <summary>대화를 비운다. 받는 중이던 답은 버린다.</summary>
@@ -245,15 +326,38 @@ namespace AIMarkdownPlusPlus.Chat
         {
             Run run = _run;
             if (run == null) return;
+            _timer.Start(FlushMs, Flush);
 
+            // 앞선 변환이 끝나지 않았으면 이번 차례는 건너뛴다. 모인 조각은 다음 차례에 함께 그린다.
             string text;
             bool thinking;
-            if (run.Take(out text, out thinking))
+            if (run.Rendering || !run.Take(out text, out thinking)) return;
+
+            run.Answer.Text = text;
+            run.Rendering = true;
+            string id = run.Answer.Id;
+
+            // 긴 답을 매번 다시 그리면 UI 스레드가 끊기므로 변환은 백그라운드에서 한다. Design Ref: workspace-chat §14.9
+            _background(() =>
             {
-                run.Answer.Text = text;
-                if (_context.Web.IsReady) _context.Web.Post("chat.delta", new { id = run.Answer.Id, text, thinking });
-            }
-            _timer.Start(FlushMs, Flush);
+                string html = null;
+                try
+                {
+                    html = _renderer.Render(text).Html;
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error("Chat: rendering a partial answer failed", ex);
+                }
+
+                _context.Ui.Post(() =>
+                {
+                    run.Rendering = false;
+                    // 그 사이 답이 끝났거나 대화를 비웠으면 버린다. 끝난 답은 chat.done이 그린다.
+                    if (!ReferenceEquals(run, _run) || html == null || !_context.Web.IsReady) return;
+                    _context.Web.Post("chat.delta", new { id, html, thinking });
+                });
+            });
         }
 
         private void Complete(Run run, ChatResult result, Exception failure)
@@ -313,15 +417,17 @@ namespace AIMarkdownPlusPlus.Chat
             }
 
             run.Cancellation.Dispose();
+            RenderFinal(answer);
 
             if (_context.Web.IsReady)
             {
                 _context.Web.Post("chat.done", new
                 {
                     id = answer.Id,
-                    text = answer.Text,
+                    html = answer.Html,
                     state = answer.StateName,
                     error = answer.Error,
+                    codeBlocks = answer.CodeBlocks.Count,
                 });
             }
             PostState();
@@ -338,6 +444,18 @@ namespace AIMarkdownPlusPlus.Chat
             run.Answer.Text = run.Text;
             run.Answer.State = ChatMessageState.Cancelled;
             run.Cancellation.Cancel();
+            RenderFinal(run.Answer);
+        }
+
+        /// <summary>끝난 답을 한 번 그려 둔다. 다시 보낼 때(패널을 다시 열 때)도 이것을 쓴다.</summary>
+        private void RenderFinal(ChatMessage answer)
+        {
+            // 거절된 답은 받은 글을 보여주지 않는다.
+            RenderedAnswer rendered = answer.State == ChatMessageState.Refused
+                ? RenderedAnswer.Empty
+                : _renderer.Render(answer.Text);
+            answer.Html = rendered.Html;
+            answer.CodeBlocks = rendered.CodeBlocks;
         }
 
         // ── 웹으로 ───────────────────────────────────────────────────────────
@@ -373,15 +491,23 @@ namespace AIMarkdownPlusPlus.Chat
             if (_context.Web.IsReady) _context.Web.Post("chat.turn", Describe(message));
         }
 
-        private static object Describe(ChatMessage message)
+        /// <summary>말풍선 하나. 질문은 글자 그대로(text), 답은 그린 HTML(html)로 보낸다.</summary>
+        private object Describe(ChatMessage message)
         {
+            if (message.Role == ChatRole.User)
+            {
+                return new { id = message.Id, role = "user", text = message.Text, state = message.StateName };
+            }
+
+            string html = message.Html ?? (message.Text.Length > 0 ? _renderer.Render(message.Text).Html : "");
             return new
             {
                 id = message.Id,
-                role = message.Role == ChatRole.User ? "user" : "assistant",
-                text = message.Text,
+                role = "assistant",
+                html,
                 state = message.StateName,
                 error = message.Error,
+                codeBlocks = message.CodeBlocks.Count,
             };
         }
     }

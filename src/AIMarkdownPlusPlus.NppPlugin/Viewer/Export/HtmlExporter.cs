@@ -39,7 +39,7 @@ namespace AIMarkdownPlusPlus.Viewer.Export
                 }
             }
 
-            html.Append("</head>\n<body>\n<main id=\"content\">");
+            html.Append("</head>\n<body>\n<main id=\"content\" class=\"markdown\">");
             if (markFragment) html.Append(StartFragment);
             html.Append(bodyHtml ?? "");
             if (markFragment) html.Append(EndFragment);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using AIMarkdownPlusPlus.Core.Providers;
+using AIMarkdownPlusPlus.Infrastructure.Markdown;
 using Newtonsoft.Json.Linq;
 
 namespace AIMarkdownPlusPlus.Chat
@@ -45,6 +46,12 @@ namespace AIMarkdownPlusPlus.Chat
         /// <summary>공급자가 돌려준 내용 블록. 끝까지 받은 답에만 있다.</summary>
         public JArray Raw { get; set; }
 
+        /// <summary>답을 그린 HTML. 받기가 끝나면 채운다. 받는 중에는 null.</summary>
+        public string Html { get; set; }
+
+        /// <summary>답의 코드 블록 원문. 순번은 HTML의 data-code다. 코드 넣기는 이 목록에서만 꺼낸다.</summary>
+        public IReadOnlyList<CodeSnippet> CodeBlocks { get; set; } = new CodeSnippet[0];
+
         /// <summary>웹에 보내는 상태 이름. Design Ref: workspace-chat §14.10</summary>
         public string StateName
         {
@@ -88,6 +95,18 @@ namespace AIMarkdownPlusPlus.Chat
         /// 마지막 답이 끝까지 오지 않았으면(오류, 중단, 거절) 그 질문과 답을 빼고 질문 글을 돌려준다.
         /// 다시 시도할 것이 없으면 null.
         /// </summary>
+        public ChatMessage Find(string id)
+        {
+            foreach (ChatMessage message in _messages)
+            {
+                if (message.Id == id) return message;
+            }
+            return null;
+        }
+
+        /// <summary>마지막 말풍선. 없으면 null.</summary>
+        public ChatMessage Last => _messages.Count > 0 ? _messages[_messages.Count - 1] : null;
+
         public string RemoveLastFailedExchange()
         {
             if (_messages.Count < 2) return null;

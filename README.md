@@ -194,6 +194,11 @@ Remove-Item Env:AIMDPP_SMOKE_AI
 - [ ] 네트워크를 끊고 보내면 연결 오류가 나오고, 다시 연결한 뒤 [다시 시도]가 된다
 - [ ] 설정 창을 다시 열면 키 칸이 비어 있고 "저장됨"이 보인다. `settings.json`과 `plugin.log`에 키가 평문으로 없다
 - [ ] [새 대화]를 누르면 말풍선이 모두 사라진다
+- [ ] 답의 제목, 목록, 표, 코드 블록이 미리보기와 같은 모양으로 보이고 코드에 색이 입혀진다. 다크 테마에서도 읽힌다
+- [ ] 코드 블록의 [복사]는 클립보드에, [삽입]은 커서 위치에 넣는다. [교체]는 선택한 영역을 바꾸고, 선택이 없으면 "선택한 영역이 없습니다"가 나온다. 넣은 뒤 Ctrl+Z 한 번으로 되돌아간다
+- [ ] LF 문서에 넣은 코드가 LF로 들어간다 (상태 표시줄의 줄바꿈 표시로 확인)
+- [ ] 답 안의 링크를 누르면 기본 브라우저가 열린다. 답 안의 이미지는 불러오지 않고 대체 문구만 보인다
+- [ ] 아주 긴 답을 부탁해 길이 한도에서 끊기면 [이어서]가 나오고, 누르면 끊긴 곳부터 이어진다
 
 **환경**
 
@@ -208,9 +213,9 @@ Remove-Item Env:AIMDPP_SMOKE_AI
 ```
 src/AIMarkdownPlusPlus.NppPlugin/   플러그인 (.NET Framework 4.8, x64)
   PluginEntry.cs, PluginRoot.cs     Notepad++ 진입점과 조립 지점
-  Infrastructure/                   Notepad++ 연동, WebView2 호스트, 패널, 메시지 라우터, 설정
+  Infrastructure/                   Notepad++ 연동, WebView2 호스트, 패널, 메시지 라우터, 설정, 두 패널이 함께 쓰는 Markdown 변환
   Viewer/                           미리보기 패널: 렌더링, 스크롤 동기화, 내보내기
-  Chat/                             채팅 패널: 작업 폴더의 상태와 지정 흐름, 대화 진행(ChatController)
+  Chat/                             채팅 패널: 작업 폴더의 상태와 지정 흐름, 대화 진행(ChatController), 답의 Markdown(ChatRenderer)
   assets/                           패널에 뜨는 웹 페이지 (index.html, chat.html, CSS, JS, highlight.js)
 src/AIMarkdownPlusPlus.Core/        작업 폴더의 경로 검사와 파일 세기, AI 공급자(Providers/: Claude HTTP 호출, SSE 읽기)
 tests/                              단위 테스트와 샘플 문서

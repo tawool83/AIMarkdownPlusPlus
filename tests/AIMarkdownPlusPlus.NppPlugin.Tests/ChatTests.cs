@@ -19,10 +19,11 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
     {
         private sealed class FakeHost : INppHost
         {
+            public readonly List<string> Opened = new List<string>();
             public string ConfigDirectory => @"C:\config";
             public DocumentInfo GetCurrentDocument() { return new DocumentInfo("1", "new 1"); }
             public bool IsDarkMode() { return false; }
-            public void OpenExternal(string target) { }
+            public void OpenExternal(string target) { Opened.Add(target); }
         }
 
         private sealed class FakeEditor : IEditorGateway
@@ -33,6 +34,20 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             public int GetLinesOnScreen() { return 40; }
             public int GetFirstVisibleDocLine() { return 0; }
             public void SetFirstVisibleDocLine(int line) { }
+
+            public bool Selection;
+            public bool ReadOnly;
+            public string LineEnding = "\r\n";
+            public readonly List<KeyValuePair<string, bool>> Inserted = new List<KeyValuePair<string, bool>>();
+            public bool HasSelection() { return Selection; }
+            public string GetLineEnding() { return LineEnding; }
+
+            public bool InsertText(string text, bool replaceSelection)
+            {
+                if (ReadOnly) return false;
+                Inserted.Add(new KeyValuePair<string, bool>(text, replaceSelection));
+                return true;
+            }
         }
 
         private sealed class FakeWeb : IWebBridge
@@ -53,7 +68,8 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
 
         private sealed class FakeClipboard : IClipboardService
         {
-            public void SetText(string text) { }
+            public readonly List<string> Texts = new List<string>();
+            public void SetText(string text) { Texts.Add(text); }
             public void SetHtml(string cfHtml, string plainText) { }
         }
 
@@ -112,6 +128,9 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         }
 
         private readonly FakeWeb _web = new FakeWeb();
+        private readonly FakeHost _host = new FakeHost();
+        private readonly FakeEditor _editor = new FakeEditor();
+        private readonly FakeClipboard _clipboard = new FakeClipboard();
         private readonly FakeDialogs _dialogs = new FakeDialogs();
         private readonly FakeUi _ui = new FakeUi();
         private readonly FakeProvider _provider = new FakeProvider();
@@ -134,8 +153,8 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
                 Create = () => _provider,
             };
 
-            var context = new ModuleContext(new FakeHost(), new FakeEditor(), _web, new FakePage(), _settings,
-                new FakeClipboard(), _dialogs, _ui);
+            var context = new ModuleContext(_host, _editor, _web, new FakePage(), _settings,
+                _clipboard, _dialogs, _ui);
             _chat = new ChatController(context, settings => _setup, action =>
             {
                 if (_deferred) _pending.Enqueue(action);
@@ -254,30 +273,52 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
 
             RunPending();      // 공급자가 다 보냈지만 결과는 UI 스레드로 이미 돌아왔다
             Assert.Equal("completed", (string)LastDone["state"]);
-            Assert.Equal("안녕하세요", (string)LastDone["text"]);
+            Assert.Equal("<p>안녕하세요</p>\n", (string)LastDone["html"]);
             Assert.False((bool)_web.Last("chat.state")["busy"]);
             Assert.Null(_ui.Only.Callback);   // 화면 갱신 타이머도 멈췄다
         }
 
         [Fact]
-        public void The_timer_sends_what_has_arrived_so_far()
+        public void The_timer_sends_what_has_arrived_so_far_rendered_in_the_background()
+        {
+            _deferred = true;
+            int pendingDuringTicks = -1;
+            _provider.Answer = (request, sink, cancellation) =>
+            {
+                sink.OnText("앞부분 **굵게**");
+                _ui.Only.Tick();
+                _ui.Only.Tick();                       // 변환이 끝나기 전의 차례는 건너뛴다
+                pendingDuringTicks = _pending.Count;
+                RunPending();                          // 백그라운드 변환 → chat.delta
+                return new ChatResult { Stop = StopKind.Completed, Text = "앞부분 **굵게** 뒷부분" };
+            };
+
+            _chat.Send("질문");
+            RunPending();
+
+            Assert.Equal(1, pendingDuringTicks);
+            Assert.Equal(1, _web.Count("chat.delta"));
+            Assert.Contains("<strong>굵게</strong>", (string)_web.Last("chat.delta")["html"]);
+            Assert.Contains("뒷부분", (string)LastDone["html"]);
+        }
+
+        [Fact]
+        public void A_partial_render_that_finishes_after_the_answer_is_dropped()
         {
             _deferred = true;
             _provider.Answer = (request, sink, cancellation) =>
             {
-                sink.OnText("앞부분");
-                return new ChatResult { Stop = StopKind.Completed, Text = "앞부분 뒷부분" };
+                sink.OnText("조각");
+                _ui.Only.Tick();                       // 변환을 맡겨 두고 끝낸다
+                return new ChatResult { Stop = StopKind.Completed, Text = "끝" };
             };
 
             _chat.Send("질문");
-            // 공급자를 아직 돌리지 않고, 결과 대신 조각만 먼저 넣는다.
-            Action provider = _pending.Dequeue();
-            _ui.Only.Tick();
-            Assert.Equal(1, _web.Count("chat.delta"));
-            Assert.Equal("", (string)_web.Last("chat.delta")["text"]);
+            _pending.Dequeue()();                      // 공급자만 돌린다. 답이 끝난다
+            RunPending();                              // 늦게 끝난 변환
 
-            provider();
-            Assert.Equal("앞부분 뒷부분", (string)LastDone["text"]);
+            Assert.Equal(0, _web.Count("chat.delta"));
+            Assert.Equal("<p>끝</p>\n", (string)LastDone["html"]);
         }
 
         [Fact]
@@ -335,7 +376,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
 
             Assert.Equal("error", (string)LastDone["state"]);
             Assert.Contains(expected, (string)LastDone["error"]);
-            Assert.Equal("받은 데까지", (string)LastDone["text"]);
+            Assert.Contains("받은 데까지", (string)LastDone["html"]);
             Assert.False((bool)_web.Last("chat.state")["busy"]);
         }
 
@@ -402,7 +443,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             RunPending();
 
             Assert.Equal("cancelled", (string)LastDone["state"]);
-            Assert.Equal("중간까지", (string)LastDone["text"]);
+            Assert.Contains("중간까지", (string)LastDone["html"]);
             Assert.False(_chat.IsBusy);
         }
 
@@ -491,6 +532,154 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.DoesNotContain(key, Newtonsoft.Json.JsonConvert.SerializeObject(_chat.Session.Messages));
         }
 
+        // ── C14 답의 표시, C15 코드 넣기, [이어서] ──────────────────────────
+
+        private const string CodeAnswer = "설명\n\n```sql\nSELECT 1;\nSELECT 2;\n```\n\n- 목록\n\n  ```\n  plain\n  ```\n";
+
+        private string AnswerWithCode()
+        {
+            _provider.Answer = (request, sink, cancellation) => new ChatResult { Stop = StopKind.Completed, Text = CodeAnswer };
+            _chat.Send("코드 줘");
+            return _chat.Session.Messages[1].Id;
+        }
+
+        [Fact]
+        public void A_finished_answer_keeps_its_code_blocks_in_order()
+        {
+            AnswerWithCode();
+
+            ChatMessage answer = _chat.Session.Messages[1];
+            Assert.Equal(2, answer.CodeBlocks.Count);
+            Assert.Equal("sql", answer.CodeBlocks[0].Language);
+            Assert.Equal("SELECT 1;\nSELECT 2;", answer.CodeBlocks[0].Text);
+            Assert.Equal("plain", answer.CodeBlocks[1].Text);
+            Assert.Equal(2, (int)LastDone["codeBlocks"]);
+            Assert.Contains("data-code=\"0\"", (string)LastDone["html"]);
+            Assert.Contains("data-code=\"1\"", (string)LastDone["html"]);
+        }
+
+        [Fact]
+        public void Copy_puts_the_host_copy_of_the_code_on_the_clipboard()
+        {
+            string id = AnswerWithCode();
+
+            _chat.UseCode(id, 0, "copy");
+
+            Assert.Equal(new[] { "SELECT 1;\r\nSELECT 2;" }, _clipboard.Texts);
+            JObject result = _web.Last("chat.codeResult");
+            Assert.True((bool)result["ok"]);
+            Assert.Equal(0, (int)result["block"]);
+        }
+
+        [Theory]
+        [InlineData("\r\n", "SELECT 1;\r\nSELECT 2;")]
+        [InlineData("\n", "SELECT 1;\nSELECT 2;")]
+        [InlineData("\r", "SELECT 1;\rSELECT 2;")]
+        public void Insert_uses_the_line_ending_of_the_document(string lineEnding, string expected)
+        {
+            string id = AnswerWithCode();
+            _editor.LineEnding = lineEnding;
+
+            _chat.UseCode(id, 0, "insert");
+
+            Assert.Equal(expected, _editor.Inserted.Single().Key);
+            Assert.False(_editor.Inserted.Single().Value);
+        }
+
+        [Fact]
+        public void Replace_needs_a_selection()
+        {
+            string id = AnswerWithCode();
+
+            _chat.UseCode(id, 1, "replace");
+            Assert.Empty(_editor.Inserted);
+            Assert.False((bool)_web.Last("chat.codeResult")["ok"]);
+            Assert.Equal("선택한 영역이 없습니다", (string)_web.Last("chat.codeResult")["message"]);
+
+            _editor.Selection = true;
+            _chat.UseCode(id, 1, "replace");
+            Assert.Equal("plain", _editor.Inserted.Single().Key);
+            Assert.True(_editor.Inserted.Single().Value);
+        }
+
+        [Fact]
+        public void A_read_only_document_is_reported()
+        {
+            string id = AnswerWithCode();
+            _editor.ReadOnly = true;
+
+            _chat.UseCode(id, 0, "insert");
+
+            Assert.Equal("읽기 전용 문서입니다", (string)_web.Last("chat.codeResult")["message"]);
+        }
+
+        [Theory]
+        [InlineData(2, "insert")]
+        [InlineData(-1, "copy")]
+        [InlineData(0, "delete")]
+        public void Code_actions_for_blocks_or_modes_that_do_not_exist_do_nothing(int block, string mode)
+        {
+            string id = AnswerWithCode();
+
+            _chat.UseCode(id, block, mode);
+            _chat.UseCode("m999", 0, "copy");
+            _chat.UseCode(_chat.Session.Messages[0].Id, 0, "copy");   // 질문의 말풍선
+
+            Assert.Empty(_editor.Inserted);
+            Assert.Empty(_clipboard.Texts);
+            Assert.Equal(0, _web.Count("chat.codeResult"));
+        }
+
+        [Fact]
+        public void Code_in_an_answer_that_is_still_streaming_cannot_be_used()
+        {
+            _deferred = true;
+            _chat.Send("질문");
+            string id = _chat.Session.Messages[1].Id;
+
+            _chat.UseCode(id, 0, "copy");
+
+            Assert.Empty(_clipboard.Texts);
+        }
+
+        [Fact]
+        public void A_refused_answer_shows_nothing_it_received()
+        {
+            _provider.Answer = (request, sink, cancellation) => new ChatResult { Stop = StopKind.Refused, Text = "일부 글" };
+
+            _chat.Send("질문");
+
+            Assert.Equal("refused", (string)LastDone["state"]);
+            Assert.Equal("", (string)LastDone["html"]);
+        }
+
+        [Fact]
+        public void Continue_asks_for_the_rest_of_a_cut_answer()
+        {
+            _provider.Answer = (request, sink, cancellation) => new ChatResult { Stop = StopKind.MaxTokens, Text = "앞부분" };
+            _chat.Send("길게 써 줘");
+            _provider.Answer = (request, sink, cancellation) => new ChatResult { Stop = StopKind.Completed, Text = "뒷부분" };
+
+            _chat.Continue();
+
+            Assert.Equal(new[] { "길게 써 줘", "앞부분", ChatText.ContinuePrompt }, _provider.Requests[1].Turns.Select(turn => turn.Text));
+            _chat.Continue();   // 이번 답은 끝까지 왔다
+            Assert.Equal(2, _provider.Requests.Count);
+        }
+
+        [Theory]
+        [InlineData("https://example.com/a", true)]
+        [InlineData("mailto:a@example.com", true)]
+        [InlineData("javascript:alert(1)", false)]
+        [InlineData("file:///C:/Windows/notepad.exe", false)]
+        [InlineData("notes/a.md", false)]
+        public void Only_web_and_mail_links_are_opened(string href, bool opened)
+        {
+            _chat.OpenLink(href);
+
+            Assert.Equal(opened, _host.Opened.Contains(href));
+        }
+
         [Fact]
         public void A_reloaded_page_gets_the_whole_conversation()
         {
@@ -501,8 +690,61 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
 
             JArray turns = (JArray)_web.Last("chat.conversation")["turns"];
             Assert.Equal(new[] { "user", "assistant" }, turns.Select(turn => (string)turn["role"]));
+            Assert.Equal("질문", (string)turns[0]["text"]);
+            Assert.Equal("<p>답</p>\n", (string)turns[1]["html"]);
             Assert.Equal("completed", (string)turns[1]["state"]);
             Assert.Equal(1, _web.Count("chat.state"));
+        }
+    }
+
+    /// <summary>Design Ref: workspace-chat §14.9, §14.14의 C14 - 답의 Markdown과 코드 블록 목록</summary>
+    public sealed class ChatRendererTests
+    {
+        private readonly ChatRenderer _renderer = new ChatRenderer();
+
+        [Theory]
+        [InlineData("<script>alert(1)</script>")]
+        [InlineData("<img src=x onerror=alert(1)>")]
+        [InlineData("앞 <iframe src=\"https://example.com\"></iframe> 뒤")]
+        public void Raw_HTML_in_an_answer_stays_as_text(string markdown)
+        {
+            string html = _renderer.Render(markdown).Html;
+
+            Assert.DoesNotContain("<script", html);
+            Assert.DoesNotContain("<img", html);
+            Assert.DoesNotContain("<iframe", html);
+            Assert.Contains("&lt;", html);
+        }
+
+        [Fact]
+        public void The_viewer_still_passes_raw_HTML_through()
+        {
+            Assert.Contains("<b>굵게</b>", new AIMarkdownPlusPlus.Infrastructure.Markdown.MarkdownRenderer().Render("<b>굵게</b>"));
+        }
+
+        [Fact]
+        public void Answers_have_no_line_numbers_and_code_blocks_carry_their_index()
+        {
+            RenderedAnswer rendered = _renderer.Render("# 제목\n\n```js\nlet a = 1;\n```\n\n    indented\n");
+
+            Assert.DoesNotContain("data-line", rendered.Html);
+            Assert.Equal(new[] { "js", "" }, rendered.CodeBlocks.Select(block => block.Language));
+            Assert.Equal(new[] { "let a = 1;", "indented" }, rendered.CodeBlocks.Select(block => block.Text));
+            Assert.Contains("<code class=\"language-js\" data-code=\"0\">", rendered.Html);
+            Assert.Contains("data-code=\"1\"", rendered.Html);
+        }
+
+        [Fact]
+        public void An_empty_answer_renders_to_nothing()
+        {
+            Assert.Same(RenderedAnswer.Empty, _renderer.Render(""));
+        }
+
+        [Fact]
+        public void Line_endings_are_converted_for_the_editor()
+        {
+            Assert.Equal("a\r\nb\r\nc", ChatController.WithLineEnding("a\nb\r\nc", "\r\n"));
+            Assert.Equal("a\nb\nc", ChatController.WithLineEnding("a\r\nb\rc", "\n"));
         }
     }
 

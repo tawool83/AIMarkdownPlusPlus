@@ -1,7 +1,11 @@
 // 채팅 페이지: 작업 폴더의 상태, 대화 목록, 입력창.
 // Design Ref: workspace-chat §4.4, §5.1, §14.10, §14.11 - 로직은 호스트(C#)에 두고 여기서는 화면 조작만 한다.
-// 웹은 네트워크에 나가지 않는다. 질문은 호스트로 보내고, 답은 호스트가 흘려보내 준다.
+// 웹은 네트워크에 나가지 않는다. 질문은 호스트로 보내고, 답은 호스트가 그린 HTML로 흘려보내 준다.
+// 답 안의 이미지는 불러오지 않는다(AI가 만든 주소로 내용이 새는 것을 막는다). 링크는 호스트가 기본 브라우저로 연다.
 import { on, post } from './bridge.js';
+import { codeButton, enhanceCodeBlocks, flash, toFragment } from './content.js';
+
+const RESULT_MS = 1500;
 
 const workspace = document.getElementById('workspace');
 const notice = document.getElementById('notice');
@@ -98,7 +102,7 @@ function keepAtBottom(change) {
 function statusOf(turn, thinking) {
   switch (turn.state) {
     case 'streaming':
-      if (turn.text) return '';
+      if (turn.html || turn.text) return '';
       return thinking ? '생각하는 중...' : '답변을 기다리는 중...';
     case 'max-tokens':
       return '답변이 길어 중간에 끊겼습니다.';
@@ -117,16 +121,62 @@ function canRetry(state) {
   return state === 'error' || state === 'cancelled' || state === 'refused';
 }
 
-/** 말풍선 하나를 그린다. 답의 글은 지금은 글자 그대로 보여준다(Markdown 표시는 다음 module). */
-function renderTurn(node, turn, thinking) {
+/**
+ * 답의 이미지는 불러오지 않는다. 대체 문구만 남긴다.
+ * 문서 내용이 섞인 주소를 AI가 만들게 되면(문서에 심어 둔 지시 등) 이미지 요청으로 밖에 새기 때문이다.
+ */
+function blockImages(root) {
+  for (const img of root.querySelectorAll('img')) {
+    const src = img.getAttribute('src') || '';
+    if (/^data:/i.test(src)) continue;
+    img.removeAttribute('src');
+    img.removeAttribute('srcset');
+    img.dataset.blocked = '';
+    img.title = '채팅에서는 이미지를 불러오지 않습니다' + (src ? ': ' + src : '');
+    if (!img.getAttribute('alt')) img.alt = '이미지 (표시 안 함)';
+  }
+}
+
+/** 코드 블록의 버튼 셋. 웹은 순번만 보내고, 넣을 글은 호스트가 가진 목록에서 꺼낸다. Design Ref: §14.9 */
+function codeActions(turnId) {
+  return (toolbar, block) => {
+    const index = Number(block.code.dataset.code);
+    if (!Number.isInteger(index)) return;
+    for (const [mode, label] of [['copy', '복사'], ['insert', '삽입'], ['replace', '교체']]) {
+      const action = codeButton(label, () => post('chat.code', { id: turnId, block: index, mode }));
+      action.dataset.mode = mode;
+      action.dataset.block = String(index);
+      action.title = mode === 'insert' ? '에디터의 커서 위치에 넣습니다' : mode === 'replace' ? '에디터에서 선택한 영역을 바꿉니다' : '';
+      toolbar.appendChild(action);
+    }
+  };
+}
+
+/** 답의 HTML을 붙인다. 받는 중에는 코드 버튼을 달지 않는다(끝난 답의 코드만 넣을 수 있다). */
+function renderAnswer(container, turn) {
+  const fragment = toFragment(turn.html || '');
+  blockImages(fragment);
+  const actions = turn.state === 'streaming' ? null : codeActions(turn.id);
+  const code = enhanceCodeBlocks(fragment, actions);
+  container.replaceChildren(fragment);
+  container.dataset.codeBlocks = String(code.total);
+  container.dataset.highlighted = String(code.highlighted);
+}
+
+/** 말풍선 하나를 그린다. 질문은 글자 그대로, 답은 호스트가 그린 HTML(원시 HTML은 꺼져 있다)로 보여준다. */
+function renderTurn(node, turn, thinking, isLast) {
   node.className = 'turn ' + (turn.role === 'user' ? 'user' : 'assistant');
   node.dataset.id = turn.id;
   node.dataset.state = turn.state;
   node.textContent = '';
 
-  // 거절된 답은 받은 글을 보여주지 않는다.
-  const text = turn.state === 'refused' ? '' : (turn.text || '');
-  if (text) node.append(element('div', 'turn-text', text));
+  if (turn.role === 'user') {
+    if (turn.text) node.append(element('div', 'turn-text', turn.text));
+  } else if (turn.html) {
+    const body = element('div', 'turn-text markdown');
+    renderAnswer(body, turn);
+    node.append(body);
+  }
 
   const status = statusOf(turn, thinking);
   if (status) {
@@ -134,10 +184,16 @@ function renderTurn(node, turn, thinking) {
     if (turn.state === 'error') line.classList.add('problem');
     node.append(line);
   }
-  if (turn.role !== 'user' && canRetry(turn.state)) {
-    const retry = button('다시 시도', 'chat.retry');
-    retry.classList.add('retry');
-    node.append(retry);
+  if (turn.role !== 'user' && isLast !== false) {
+    if (canRetry(turn.state)) {
+      const retry = button('다시 시도', 'chat.retry');
+      retry.classList.add('retry');
+      node.append(retry);
+    } else if (turn.state === 'max-tokens') {
+      const more = button('이어서', 'chat.continue');
+      more.classList.add('retry');
+      node.append(more);
+    }
   }
 }
 
@@ -148,12 +204,12 @@ function findTurn(id) {
   return null;
 }
 
-function addTurn(turn) {
-  // 다시 시도는 마지막 답에서만 한다.
+function addTurn(turn, isLast) {
+  // 다시 시도와 이어서는 마지막 답에서만 한다.
   for (const old of turns.querySelectorAll('.retry')) old.remove();
 
   const node = element('div');
-  renderTurn(node, turn, false);
+  renderTurn(node, turn, false, isLast);
   turns.append(node);
 }
 
@@ -180,6 +236,7 @@ function refreshComposer() {
 function report() {
   const last = turns.lastElementChild;
   const lastText = last ? last.querySelector('.turn-text') : null;
+  const lastAnswer = last ? last.querySelector('.turn-text.markdown') : null;
   post('chat.rendered', {
     state: workspace.dataset.state || null,
     scanning: lastWorkspace.scanning === true,
@@ -189,6 +246,10 @@ function report() {
     turns: turns.children.length,
     lastState: last ? last.dataset.state : null,
     lastChars: lastText ? lastText.textContent.length : 0,
+    lastCodeBlocks: lastAnswer ? Number(lastAnswer.dataset.codeBlocks || 0) : 0,
+    lastHighlighted: lastAnswer ? Number(lastAnswer.dataset.highlighted || 0) : 0,
+    // 답 안의 <script>가 요소가 되지 않고 글자로 남았는지 smoke test가 본다.
+    lastScripts: last ? last.querySelectorAll('script').length : 0,
   });
 }
 
@@ -229,7 +290,8 @@ on('chat.state', (payload) => {
 
 on('chat.conversation', (payload) => {
   turns.textContent = '';
-  for (const turn of payload.turns || []) addTurn(turn);
+  const list = payload.turns || [];
+  list.forEach((turn, index) => addTurn(turn, index === list.length - 1));
   messages.scrollTop = messages.scrollHeight;
   refreshEmpty();
   report();
@@ -249,15 +311,35 @@ on('chat.delta', (payload) => {
   const node = findTurn(payload.id);
   if (!node) return;
   keepAtBottom(() => renderTurn(
-    node, { id: payload.id, role: 'assistant', text: payload.text, state: 'streaming' }, payload.thinking === true));
+    node, { id: payload.id, role: 'assistant', html: payload.html, state: 'streaming' }, payload.thinking === true));
 });
 
 on('chat.done', (payload) => {
   const node = findTurn(payload.id);
   if (!node) return;
   keepAtBottom(() => renderTurn(
-    node, { id: payload.id, role: 'assistant', text: payload.text, state: payload.state, error: payload.error }, false));
+    node, { id: payload.id, role: 'assistant', html: payload.html, state: payload.state, error: payload.error }, false));
   report();
+});
+
+on('chat.codeResult', (payload) => {
+  const node = findTurn(payload.id);
+  if (!node) return;
+  const target = node.querySelector(
+    '.code-copy[data-block="' + Number(payload.block) + '"][data-mode="' + String(payload.mode).replace(/[^a-z]/g, '') + '"]');
+  if (!target) return;
+  const done = { copy: '복사됨', insert: '삽입됨', replace: '교체됨' }[payload.mode] || '완료';
+  flash(target, payload.ok ? done : (payload.message || '실패'), payload.ok === true, RESULT_MS * (payload.ok ? 1 : 2));
+});
+
+// 답 안의 링크: 패널은 다른 주소로 이동하지 않는다. 호스트가 기본 브라우저로 연다(http, https, mailto만).
+turns.addEventListener('click', (event) => {
+  const link = event.target.closest('a[href]');
+  if (!link) return;
+  event.preventDefault();
+  const href = link.getAttribute('href');
+  if (href.startsWith('#')) return;
+  post('chat.openLink', { href });
 });
 
 send.addEventListener('click', submit);

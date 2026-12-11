@@ -1183,7 +1183,7 @@ anthropic-beta: server-side-fallback-2026-07-01        (아래 조건일 때만)
 
 - 답변의 Markdown은 호스트가 Markdig으로 HTML로 바꾼다. **채팅에서는 원시 HTML을 끈다**(`DisableHtml`). AI가 쓴 `<script>`, `<img onerror>` 같은 것이 글자로 보이게 한다. CSP도 그대로 둔다.
 - 받는 동안에는 80ms마다 지금까지의 글 전체를 다시 바꿔 `chat.delta`로 보낸다. 변환은 백그라운드에서 하고, 앞선 변환이 끝나지 않았으면 건너뛴다.
-- 웹은 받은 HTML을 `content.js`의 정리(`link`, `meta`, `base` 제거, 원격 이미지 차단)를 거쳐 붙이고 코드 블록을 꾸민다. 원격 이미지는 미리보기와 같은 설정을 따른다.
+- 웹은 받은 HTML을 `content.js`의 정리(`link`, `meta`, `base` 제거)를 거쳐 붙이고 코드 블록을 꾸민다. **답 안의 이미지는 설정과 관계없이 불러오지 않는다**(module-6에서 바꿈). 문서에 심어 둔 지시로 AI가 문서 내용을 담은 이미지 주소를 만들면, 이미지 요청만으로 내용이 밖으로 나가기 때문이다. `data:` 이미지만 보인다.
 - 생각하는 동안에는 "생각하는 중…"을 보여준다. 생각의 내용은 보여주지 않는다(요청하지 않으므로 오지 않는다).
 - 스크롤: 맨 아래를 보고 있을 때만 새 글을 따라 내려간다.
 - 끝난 상태: `Completed`는 표시 없음. `MaxTokens`는 "답변이 길어 중간에 끊겼습니다" + [이어서]. `Refused`는 "모델이 이 요청에 답하지 않았습니다". 취소는 "중단됨". 오류는 §14.4의 말 + [다시 시도].
@@ -1212,7 +1212,9 @@ anthropic-beta: server-side-fallback-2026-07-01        (아래 조건일 때만)
 | `chat.new` | 웹→호스트 | `{}` | 새 대화 |
 | `chat.open` | 웹→호스트 | `{ id }` | 대화 열기 |
 | `chat.delete` | 웹→호스트 | `{ id }` | 대화 삭제 (호스트가 확인을 받는다) |
-| `chat.code` | 웹→호스트 | `{ turnId, blockIndex, mode }` | `copy`, `insert`, `replace` |
+| `chat.code` | 웹→호스트 | `{ id, block, mode }` | `copy`, `insert`, `replace` |
+| `chat.codeResult` | 호스트→웹 | `{ id, block, mode, ok, message }` | 코드 넣기의 결과. 버튼에 잠깐 보인다 |
+| `chat.openLink` | 웹→호스트 | `{ href }` | 답 안의 링크. http, https, mailto만 기본 브라우저로 연다 |
 | `chat.openSettings` | 웹→호스트 | `{}` | 설정 창 열기 |
 
 기존의 `chat.workspace`, `chat.notice`, `chat.pickWorkspace`, `chat.revealWorkspace`, `chat.rendered`는 그대로다. `chat.rendered`에 `ready`, `busy`, `turns`(턴 수), `lastState`(마지막 말풍선의 상태), `lastChars`(그 글자 수)를 더한다. 대화 내용은 싣지 않는다.
@@ -1312,6 +1314,17 @@ module-5에서는 답을 글자 그대로 보이므로 `html` 자리에 `text`�
 
 module-5가 가장 크다. 끝나면 실제 키로 사람이 한 번 확인한 뒤 다음으로 간다.
 
+**module-6 결과 (2026-12-11)**
+
+- `MarkdownRenderer`를 `Infrastructure/Markdown`으로 옮겼다. 채팅용 설정(`ForChat`: 원시 HTML 끔, 줄 번호 없음)과 코드 블록 목록(`CodeSnippet`, HTML의 `data-code` 순번)을 더했다. 링크 규칙은 `Infrastructure/Hosting/LinkPolicy`로 옮겨 두 패널이 함께 쓴다.
+- `Chat/ChatRenderer`. 받는 중에는 80ms마다 백그라운드에서 그려 `chat.delta { id, html, thinking }`로 보낸다. 앞선 변환이 안 끝났으면 그 차례를 건너뛴다. 끝난 답은 한 번 그려 `ChatMessage.Html`, `CodeBlocks`에 둔다. 거절된 답은 아무것도 그리지 않는다.
+- 메시지 모양: 질문은 `text`, 답은 `html`(+`codeBlocks` 수). `chat.codeResult`, `chat.openLink`를 더했다(§14.10).
+- 코드 블록: [복사] [삽입] [교체]는 **끝난 답에만** 단다. 호스트는 그 답의 목록에서 글을 꺼내 문서의 줄바꿈(`SCI_GETEOLMODE`)으로 바꿔 `SCI_REPLACESEL` 한 번으로 넣는다. `IEditorGateway`에 `HasSelection`, `GetLineEnding`, `InsertText`를 더했다. 교체는 선택이 없으면, 넣기는 읽기 전용이면 버튼에 이유가 보인다.
+- [이어서]: 지금의 모델은 답을 앞에서 채워 주는 방식(prefill)을 받지 않으므로, "끊긴 곳부터 이어서 써 주세요"라는 질문을 보통의 질문으로 보낸다(`ChatText.ContinuePrompt`). 화면에도 질문으로 보인다.
+- 스타일: `markdown.css`의 범위를 `#content`에서 `.markdown` 클래스로 바꿨다. 미리보기의 `<main>`, 내보낸 HTML의 `<main>`, 채팅의 답에 붙는다. `print.css`, `export.css`는 그대로 `#content`를 쓴다.
+- `viewer.js`에서 `content.js`(조각 만들기, 코드 블록 꾸미기, 버튼 결과 표시)를 떼어 냈다. 미리보기 동작은 같다(스모크로 확인).
+- 테스트 359 → 385. 스모크: 가짜 공급자의 답(제목, 목록, 코드 블록, `<script>`)이 코드 블록 1개·하이라이팅 1개로 그려지고 `<script>` 요소는 0개.
+
 **module-5 결과 (2026-12-11)**
 
 - Core: `ChatModels`(계약), `ProviderException`, `SseReader`(`SseParser`), `HttpSender`, `ClaudeProvider`. Core가 Newtonsoft.Json을 쓴다(플러그인과 같은 13.0.4). 네트워크는 `HttpSender`에서만 나간다.
@@ -1346,3 +1359,4 @@ module-5가 가장 크다. 끝나면 실제 키로 사람이 한 번 확인한 �
 | 0.7 | 2026-12-11 | C 단계 상세 설계 추가 (§14, module-5 ~ module-10). Claude는 HTTP 직접 호출, 시험 대상은 Claude API | tawool83 |
 | 0.8 | 2026-12-11 | module-5 구현 반영: 풀 수 없는 키는 지우지 않고 `bad-key`로 안내, 고지 기록은 호스트 이름, module-5의 메시지 모양(`text`), 스모크 `badkey`, module-5 결과 | tawool83 |
 | 0.9 | 2026-12-11 | 사용자 결정: 진행 순서를 C → E → D로 바꾸고 D(색인)를 선택 단계로 돌렸다. §12에 순서 안내, E의 도구 루프 규칙, E의 module(11~15)과 착수 전에 정할 것(§12.5)을 더했다 | tawool83 |
+| 0.10 | 2026-12-11 | module-6 구현 반영: 답 안의 이미지는 불러오지 않음, 메시지 모양(`html`, `chat.codeResult`, `chat.openLink`), [이어서]는 보통의 질문으로, module-6 결과 | tawool83 |

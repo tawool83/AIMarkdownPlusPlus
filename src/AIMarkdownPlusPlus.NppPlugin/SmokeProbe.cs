@@ -275,7 +275,10 @@ namespace AIMarkdownPlusPlus
             _waitingForChat = false;
             _timer.Stop();
             Logger.Info("Smoke chat: mode=" + mode + ", turns=" + turns + ", last=" + last +
-                        ", answerChars=" + (string)payload["lastChars"]);
+                        ", answerChars=" + (string)payload["lastChars"] +
+                        ", codeBlocks=" + (string)payload["lastCodeBlocks"] +
+                        ", highlighted=" + (string)payload["lastHighlighted"] +
+                        ", scripts=" + (string)payload["lastScripts"]);
 
             string expected = mode == "badkey" ? "error" : "completed";
             Finish(last == expected ? null : "the chat ended as '" + last + "', expected '" + expected + "'");

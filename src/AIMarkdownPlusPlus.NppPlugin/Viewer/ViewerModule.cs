@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
+using AIMarkdownPlusPlus.Infrastructure.Markdown;
 using AIMarkdownPlusPlus.Infrastructure.Modules;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
 using AIMarkdownPlusPlus.Viewer.Export;
@@ -384,14 +385,7 @@ namespace AIMarkdownPlusPlus.Viewer
 
         internal static bool IsAllowedLink(string href)
         {
-            if (string.IsNullOrWhiteSpace(href)) return false;
-
-            Uri uri;
-            if (!Uri.TryCreate(href.Trim(), UriKind.Absolute, out uri)) return false;
-
-            return uri.Scheme == Uri.UriSchemeHttp ||
-                   uri.Scheme == Uri.UriSchemeHttps ||
-                   uri.Scheme == Uri.UriSchemeMailto;
+            return LinkPolicy.IsAllowed(href);
         }
 
         private void OnRendered(JObject payload)

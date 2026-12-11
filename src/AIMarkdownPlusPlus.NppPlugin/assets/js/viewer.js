@@ -1,6 +1,7 @@
 // 미리보기 페이지: 본문 교체, 코드 블록(하이라이팅·언어 라벨·복사 버튼), 문서 이미지, 링크, 스크롤 동기화.
 // Design Ref: §4.3 — 로직은 호스트(C#)에 두고 여기서는 화면 조작만 한다.
 import { on, post } from './bridge.js';
+import { codeButton, enhanceCodeBlocks, flash, toFragment } from './content.js';
 
 const DOC_ORIGIN = 'https://doc.aimdpp.example';
 const COPIED_MS = 1500;
@@ -8,7 +9,6 @@ const COPIED_MS = 1500;
 const scroller = document.getElementById('viewer');
 const customCss = document.getElementById('custom-css');
 const content = document.getElementById('content');
-const hljs = window.hljs;
 
 let lastSeq = 0;
 let lastDocKey = null;
@@ -65,65 +65,12 @@ function rewriteImages(root, allowRemote) {
   return count;
 }
 
-function languageOf(code) {
-  for (const name of code.classList) {
-    if (name.startsWith('language-')) return name.slice('language-'.length);
-  }
-  return '';
-}
-
-/** 코드 블록마다 하이라이팅하고 언어 라벨과 복사 버튼을 붙인다. Plan SC-02 */
-function enhanceCodeBlocks(root) {
-  let total = 0;
-  let highlighted = 0;
-
-  for (const code of root.querySelectorAll('pre > code')) {
-    total++;
-    const pre = code.parentElement;
-    const language = languageOf(code);
-
-    // 복사할 문자열은 하이라이팅 전의 원문이다.
-    const source = code.textContent;
-
-    // 언어를 적지 않았거나 모르는 언어면 그대로 둔다. 자동 감지는 쓰지 않는다.
-    if (language && hljs && hljs.getLanguage(language)) {
-      hljs.highlightElement(code);
-      highlighted++;
-    }
-
-    const blockId = 'code-' + nextBlockId++;
-
-    const wrapper = document.createElement('div');
-    wrapper.className = 'code-block';
-
-    const toolbar = document.createElement('div');
-    toolbar.className = 'code-toolbar no-export';
-
-    if (language) {
-      // 라벨이 코드 첫 줄과 겹치지 않게 위쪽에 자리를 둔다 (markdown.css).
-      wrapper.classList.add('has-lang');
-      const label = document.createElement('span');
-      label.className = 'code-lang';
-      label.textContent = language;
-      toolbar.appendChild(label);
-    }
-
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'code-copy';
-    button.textContent = '복사';
-    button.addEventListener('click', () => {
-      post('viewer.copyCode', { blockId, code: source });
-    });
-    toolbar.appendChild(button);
-    copyButtons.set(blockId, button);
-
-    pre.replaceWith(wrapper);
-    wrapper.appendChild(toolbar);
-    wrapper.appendChild(pre);
-  }
-
-  return { total, highlighted };
+/** 코드 블록마다 하이라이팅, 언어 라벨, 복사 버튼. 복사는 호스트가 한다(웹은 클립보드에 직접 쓰지 않는다). */
+function addCopyButton(toolbar, block) {
+  const blockId = 'code-' + nextBlockId++;
+  const button = codeButton('복사', () => post('viewer.copyCode', { blockId, code: block.source }));
+  toolbar.appendChild(button);
+  copyButtons.set(blockId, button);
 }
 
 function watchImages(root) {
@@ -249,19 +196,11 @@ on('viewer.render', (payload) => {
   if (payload.seq < lastSeq) return;
   lastSeq = payload.seq;
 
-  // template 안의 내용은 화면에 붙기 전까지 아무것도 요청하거나 실행하지 않는다.
-  const template = document.createElement('template');
-  template.innerHTML = payload.html;
-  const fragment = template.content;
-
-  // 본문에 있을 이유가 없고 페이지 전체에 영향을 주는 요소는 뺀다. Design Ref: §7 네트워크
-  // link(preconnect, dns-prefetch 등)는 CSP와 요청 가로채기를 거치지 않고 외부 연결을 열 수 있고,
-  // meta refresh는 패널을 계속 다시 로드하게 만들 수 있다.
-  for (const element of fragment.querySelectorAll('link, meta, base')) element.remove();
+  const fragment = toFragment(payload.html);
 
   const images = rewriteImages(fragment, payload.remoteImages === true);
   copyButtons.clear();
-  const code = enhanceCodeBlocks(fragment);
+  const code = enhanceCodeBlocks(fragment, addCopyButton);
   watchImages(fragment);
   const newAnchors = collectAnchors(fragment);
   const blocks = newAnchors.length;
@@ -351,13 +290,7 @@ window.AimdppExport = {
 on('viewer.codeCopied', (payload) => {
   const button = copyButtons.get(payload.blockId);
   if (!button) return;
-
-  button.textContent = payload.ok ? '복사됨' : '복사 실패';
-  button.classList.toggle('done', payload.ok === true);
-  setTimeout(() => {
-    button.textContent = '복사';
-    button.classList.remove('done');
-  }, COPIED_MS);
+  flash(button, payload.ok ? '복사됨' : '복사 실패', payload.ok === true, COPIED_MS);
 });
 
 // 링크: 문서 안의 #앵커는 그 자리로 스크롤하고, 나머지는 호스트가 기본 브라우저로 연다.

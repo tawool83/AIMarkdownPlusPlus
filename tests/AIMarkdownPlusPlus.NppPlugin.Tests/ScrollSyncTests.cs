@@ -131,6 +131,10 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
                 Moves.Add(line);
                 FirstLine = Math.Min(line, MaxFirstLine);
             }
+
+            public bool HasSelection() { return false; }
+            public string GetLineEnding() { return "\r\n"; }
+            public bool InsertText(string text, bool replaceSelection) { return true; }
         }
 
         private sealed class FakeWeb : IWebBridge

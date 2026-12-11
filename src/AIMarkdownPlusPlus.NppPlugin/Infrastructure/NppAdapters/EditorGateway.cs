@@ -68,6 +68,51 @@ namespace AIMarkdownPlusPlus.Infrastructure.NppAdapters
             Send(scintilla, SciMsg.SCI_SETFIRSTVISIBLELINE, visibleLine, IntPtr.Zero);
         }
 
+        public bool HasSelection()
+        {
+            return Send(CurrentScintilla(), SciMsg.SCI_GETSELECTIONEMPTY) == IntPtr.Zero;
+        }
+
+        public string GetLineEnding()
+        {
+            switch ((int)Send(CurrentScintilla(), SciMsg.SCI_GETEOLMODE).ToInt64())
+            {
+                case 1: return "\r";
+                case 2: return "\n";
+                default: return "\r\n";
+            }
+        }
+
+        public bool InsertText(string text, bool replaceSelection)
+        {
+            IntPtr scintilla = CurrentScintilla();
+            if (Send(scintilla, SciMsg.SCI_GETREADONLY) != IntPtr.Zero) return false;
+
+            if (!replaceSelection)
+            {
+                IntPtr caret = Send(scintilla, SciMsg.SCI_GETCURRENTPOS);
+                Send(scintilla, SciMsg.SCI_SETEMPTYSELECTION, caret, IntPtr.Zero);
+            }
+
+            byte[] bytes = DocumentEncoding(scintilla).GetBytes(text ?? "");
+            IntPtr buffer = Marshal.AllocHGlobal(bytes.Length + 1);
+            try
+            {
+                Marshal.Copy(bytes, 0, buffer, bytes.Length);
+                Marshal.WriteByte(buffer, bytes.Length, 0);
+                // SCI_REPLACESEL은 되돌리기 기록에 한 번으로 남는다.
+                Send(scintilla, SciMsg.SCI_REPLACESEL, IntPtr.Zero, buffer);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+
+            Send(scintilla, SciMsg.SCI_SCROLLCARET);
+            Send(scintilla, SciMsg.SCI_GRABFOCUS);
+            return true;
+        }
+
         private static IntPtr CurrentScintilla()
         {
             int which;

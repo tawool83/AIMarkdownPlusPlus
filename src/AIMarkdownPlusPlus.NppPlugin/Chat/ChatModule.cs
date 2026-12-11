@@ -47,6 +47,17 @@ namespace AIMarkdownPlusPlus.Chat
             context.Web.On("chat.retry", payload => context.Ui.Post(() => _chat.Retry()));
             context.Web.On("chat.new", payload => _chat.NewConversation());
             context.Web.On("chat.openSettings", payload => context.Ui.Post(() => context.App.OpenSettings()));
+            context.Web.On("chat.continue", payload => context.Ui.Post(() => _chat.Continue()));
+            context.Web.On("chat.openLink", payload => _chat.OpenLink((string)payload["href"]));
+
+            // 코드 블록: 웹은 말풍선 ID와 순번, 동작만 보낸다. 넣을 글은 호스트가 가진 목록에서 꺼낸다.
+            context.Web.On("chat.code", payload =>
+            {
+                string id = (string)payload["id"];
+                int block = (int?)payload["block"] ?? -1;
+                string mode = (string)payload["mode"];
+                context.Ui.Post(() => _chat.UseCode(id, block, mode));
+            });
         }
 
         /// <summary>질문을 보낸다. smoke test가 쓴다.</summary>
@@ -112,7 +123,9 @@ namespace AIMarkdownPlusPlus.Chat
                         ", ready=" + (string)payload["ready"] +
                         ", busy=" + (string)payload["busy"] +
                         ", turns=" + (string)payload["turns"] +
-                        ", last=" + (string)payload["lastState"]);
+                        ", last=" + (string)payload["lastState"] +
+                        ", codeBlocks=" + (string)payload["lastCodeBlocks"] +
+                        ", highlighted=" + (string)payload["lastHighlighted"]);
 
             Action<JObject> handler = Rendered;
             if (handler != null) handler(payload);
