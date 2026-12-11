@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using AIMarkdownPlusPlus.Core;
 
 namespace AIMarkdownPlusPlus.Core.Providers
 {
@@ -87,7 +88,7 @@ namespace AIMarkdownPlusPlus.Core.Providers
                         {
                             ["role"] = "tool",
                             ["tool_call_id"] = result.ToolUseId,
-                            ["content"] = result.IsError ? "오류: " + result.Content : result.Content,
+                            ["content"] = result.IsError ? CoreText.T("오류: ", "Error: ") + result.Content : result.Content,
                         });
                     }
                     continue;
@@ -111,7 +112,7 @@ namespace AIMarkdownPlusPlus.Core.Providers
 
                 skipResults = false;
                 string content = turn.Role == ChatRole.User ? turn.Text : TextOf(turn);
-                if (turn.Role == ChatRole.Assistant && content.Length == 0) content = "(답 없음)";
+                if (turn.Role == ChatRole.Assistant && content.Length == 0) content = CoreText.T("(답 없음)", "(no answer)");
                 messages.Add(new JObject
                 {
                     ["role"] = turn.Role == ChatRole.User ? "user" : "assistant",

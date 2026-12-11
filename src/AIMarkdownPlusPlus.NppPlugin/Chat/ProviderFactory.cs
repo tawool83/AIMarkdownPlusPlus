@@ -8,6 +8,7 @@ using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
 using Newtonsoft.Json.Linq;
+using AIMarkdownPlusPlus.Infrastructure.Localization;
 
 namespace AIMarkdownPlusPlus.Chat
 {
@@ -188,11 +189,11 @@ namespace AIMarkdownPlusPlus.Chat
         internal static string DisplayNameOf(string baseUrl)
         {
             Uri uri;
-            if (!Uri.TryCreate(baseUrl ?? "", UriKind.Absolute, out uri)) return "OpenAI 호환";
+            if (!Uri.TryCreate(baseUrl ?? "", UriKind.Absolute, out uri)) return UiText.T("OpenAI 호환", "OpenAI-compatible");
             if (uri.IsLoopback && uri.Port == 11434) return "Ollama";
             if (uri.IsLoopback && uri.Port == 1234) return "LM Studio";
             if (string.Equals(uri.Host, "api.openai.com", StringComparison.OrdinalIgnoreCase)) return "OpenAI";
-            return "OpenAI 호환";
+            return UiText.T("OpenAI 호환", "OpenAI-compatible");
         }
 
         // ── [연결 확인] ───────────────────────────────────────────────────────
@@ -213,14 +214,14 @@ namespace AIMarkdownPlusPlus.Chat
             string key = !string.IsNullOrEmpty(info.TypedKey) ? info.TypedKey.Trim() : null;
             if (key == null && !string.IsNullOrEmpty(info.StoredKey) && !SecretProtector.TryUnprotect(info.StoredKey, out key))
             {
-                return new AiConnectionResult { Message = "저장된 API 키를 이 PC에서 풀 수 없습니다. 키를 다시 입력해 주세요." };
+                return new AiConnectionResult { Message = UiText.T("저장된 API 키를 이 PC에서 풀 수 없습니다. 키를 다시 입력해 주세요.", "The saved API key cannot be decrypted on this PC. Enter the key again.") };
             }
 
             IAiProvider provider;
             bool local = false;
             if (info.Provider == PluginSettings.ClaudeProviderName)
             {
-                if (string.IsNullOrEmpty(key)) return new AiConnectionResult { Message = "API 키를 입력해 주세요." };
+                if (string.IsNullOrEmpty(key)) return new AiConnectionResult { Message = UiText.T("API 키를 입력해 주세요.", "Enter an API key.") };
                 provider = new ClaudeProvider(Sender(), key);
             }
             else if (info.Provider == PluginSettings.OpenAiProviderName)
@@ -234,7 +235,7 @@ namespace AIMarkdownPlusPlus.Chat
             }
             else
             {
-                return new AiConnectionResult { Message = "AI 공급자를 먼저 골라 주세요." };
+                return new AiConnectionResult { Message = UiText.T("AI 공급자를 먼저 골라 주세요.", "Choose an AI provider first.") };
             }
 
             try
@@ -245,8 +246,8 @@ namespace AIMarkdownPlusPlus.Chat
                 {
                     Ok = true,
                     Message = models.Count > 0
-                        ? "연결됨 · 모델 " + models.Count + "개"
-                        : "연결됐지만 모델이 없습니다." + (local ? " Ollama라면 `ollama pull 모델이름`으로 먼저 받아 주세요." : ""),
+                        ? UiText.T("연결됨 · 모델 ", "Connected · ") + models.Count + UiText.T("개", " models")
+                        : UiText.T("연결됐지만 모델이 없습니다.", "Connected, but there are no models.") + (local ? UiText.T(" Ollama라면 `ollama pull 모델이름`으로 먼저 받아 주세요.", " For Ollama, download one first with `ollama pull <model>`.") : ""),
                     Models = models.Select(model => model.Id).ToArray(),
                 };
             }
@@ -255,15 +256,15 @@ namespace AIMarkdownPlusPlus.Chat
                 Logger.Info("Connection check: provider=" + info.Provider + ", kind=" + ex.Kind + ", status=" + ex.StatusCode +
                             ", request_id=" + ex.RequestId);
                 string message = local && ex.Kind == ProviderErrorKind.Network
-                    ? "Ollama(또는 LM Studio)가 실행 중이 아닌 것 같습니다. 실행한 뒤 다시 눌러 주세요."
+                    ? UiText.T("Ollama(또는 LM Studio)가 실행 중이 아닌 것 같습니다. 실행한 뒤 다시 눌러 주세요.", "Ollama (or LM Studio) does not seem to be running. Start it and try again.")
                     : ex.Kind == ProviderErrorKind.Protocol
-                        ? "이 주소는 OpenAI 호환 서버가 아닌 것 같습니다. 주소 끝에 /v1이 있는지 확인해 주세요."
+                        ? UiText.T("이 주소는 OpenAI 호환 서버가 아닌 것 같습니다. 주소 끝에 /v1이 있는지 확인해 주세요.", "This address does not look like an OpenAI-compatible server. Check that it ends with /v1.")
                         : ChatText.Describe(ex, local);
                 return new AiConnectionResult { Message = message };
             }
             catch (OperationCanceledException)
             {
-                return new AiConnectionResult { Message = "확인을 멈췄습니다." };
+                return new AiConnectionResult { Message = UiText.T("확인을 멈췄습니다.", "Check stopped.") };
             }
         }
 

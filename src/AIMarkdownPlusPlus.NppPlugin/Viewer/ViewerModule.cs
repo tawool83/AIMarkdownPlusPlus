@@ -7,6 +7,7 @@ using AIMarkdownPlusPlus.Infrastructure.Modules;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
 using AIMarkdownPlusPlus.Viewer.Export;
 using Newtonsoft.Json.Linq;
+using AIMarkdownPlusPlus.Infrastructure.Localization;
 
 namespace AIMarkdownPlusPlus.Viewer
 {
@@ -235,14 +236,14 @@ namespace AIMarkdownPlusPlus.Viewer
         {
             if (document.IsUntitled)
             {
-                return "저장하지 않은 새 문서(" + document.FileName + ")는 미리보기 대상이 아닙니다. " +
-                       "설정에서 \"저장 전 새 문서도 미리보기\"를 켜면 표시됩니다.";
+                return UiText.T("저장하지 않은 새 문서(", "The unsaved new document (") + document.FileName + UiText.T(")는 미리보기 대상이 아닙니다. ", ") is not previewed. ") +
+                       UiText.T("설정에서 \"저장 전 새 문서도 미리보기\"를 켜면 표시됩니다.", "Turn on \"Preview new unsaved documents\" in the settings to show it.");
             }
 
             var extensions = new System.Collections.Generic.List<string>(ExtensionFilter.Parse(settings.FileExtensions));
             extensions.Sort(StringComparer.Ordinal);
-            return document.FileName + " 파일은 미리보기 대상이 아닙니다. " +
-                   "설정의 미리보기할 확장자: " + string.Join(", ", extensions);
+            return document.FileName + UiText.T(" 파일은 미리보기 대상이 아닙니다. ", " is not previewed. ") +
+                   UiText.T("설정의 미리보기할 확장자: ", "Extensions to preview in the settings: ") + string.Join(", ", extensions);
         }
 
         /// <summary>UI 스레드에서 변환 결과를 받는다.</summary>
@@ -251,7 +252,7 @@ namespace AIMarkdownPlusPlus.Viewer
             if (error != null)
             {
                 Logger.Error("Markdown rendering failed for " + job.Document.FullPath, error);
-                PostNotice("error", "이 문서를 렌더링하지 못했습니다. 자세한 내용은 로그 파일을 확인하세요.");
+                PostNotice("error", UiText.T("이 문서를 렌더링하지 못했습니다. 자세한 내용은 로그 파일을 확인하세요.", "Could not render this document. See the log file for details."));
                 return;
             }
 

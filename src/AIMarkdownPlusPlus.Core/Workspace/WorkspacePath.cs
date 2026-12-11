@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using AIMarkdownPlusPlus.Core;
 
 namespace AIMarkdownPlusPlus.Core.Workspace
 {
@@ -46,31 +47,31 @@ namespace AIMarkdownPlusPlus.Core.Workspace
 
             if (string.IsNullOrWhiteSpace(path))
             {
-                reason = "폴더 경로가 비어 있습니다.";
+                reason = CoreText.T("폴더 경로가 비어 있습니다.", "The folder path is empty.");
                 return false;
             }
 
             string trimmed = path.Trim();
             if (IsNetworkPath(trimmed))
             {
-                reason = "네트워크 경로(\\\\서버\\공유)는 작업 폴더로 쓸 수 없습니다.";
+                reason = CoreText.T("네트워크 경로(\\\\서버\\공유)는 작업 폴더로 쓸 수 없습니다.", "A network path (\\\\server\\share) cannot be a work folder.");
                 return false;
             }
             if (!StartsWithDrive(trimmed))
             {
-                reason = "드라이브 글자로 시작하는 전체 경로를 넣어 주세요 (예: C:\\work\\notes).";
+                reason = CoreText.T("드라이브 글자로 시작하는 전체 경로를 넣어 주세요 (예: C:\\work\\notes).", "Enter a full path that starts with a drive letter (for example C:\\work\\notes).");
                 return false;
             }
 
             string full = Normalize(trimmed);
             if (full == null)
             {
-                reason = "경로에 쓸 수 없는 글자가 있습니다.";
+                reason = CoreText.T("경로에 쓸 수 없는 글자가 있습니다.", "The path contains characters that are not allowed.");
                 return false;
             }
             if (full.Length <= 2)
             {
-                reason = "드라이브 전체는 작업 폴더로 쓸 수 없습니다. 그 안의 폴더를 지정해 주세요.";
+                reason = CoreText.T("드라이브 전체는 작업 폴더로 쓸 수 없습니다. 그 안의 폴더를 지정해 주세요.", "A whole drive cannot be a work folder. Choose a folder inside it.");
                 return false;
             }
 
@@ -78,7 +79,7 @@ namespace AIMarkdownPlusPlus.Core.Workspace
             if (!string.IsNullOrEmpty(profile) &&
                 string.Equals(full, profile.TrimEnd(Separators), StringComparison.OrdinalIgnoreCase))
             {
-                reason = "사용자 폴더 전체는 작업 폴더로 쓸 수 없습니다. 그 안의 폴더를 지정해 주세요.";
+                reason = CoreText.T("사용자 폴더 전체는 작업 폴더로 쓸 수 없습니다. 그 안의 폴더를 지정해 주세요.", "Your whole user folder cannot be a work folder. Choose a folder inside it.");
                 return false;
             }
 

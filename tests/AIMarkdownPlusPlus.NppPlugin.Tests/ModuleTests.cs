@@ -135,7 +135,8 @@ namespace AIMarkdownPlusPlus.Tests
         {
             // 의존 DLL이 빠져도 메뉴를 등록하려면 선언이 그 DLL의 형식을 건드리지 않아야 한다.
             string source = File.ReadAllText(Path.Combine(PluginSourceRoot(), relativePath));
-            string[] allowed = { "System", "AIMarkdownPlusPlus.Infrastructure.Modules" };
+            // UiText(화면 글의 언어)도 System만 쓰므로 괜찮다.
+            string[] allowed = { "System", "AIMarkdownPlusPlus.Infrastructure.Modules", "AIMarkdownPlusPlus.Infrastructure.Localization" };
 
             foreach (Match match in UsingLine.Matches(source))
             {

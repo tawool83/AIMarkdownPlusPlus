@@ -10,6 +10,7 @@ using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using AIMarkdownPlusPlus.Infrastructure.Localization;
 
 namespace AIMarkdownPlusPlus.Chat
 {
@@ -71,7 +72,7 @@ namespace AIMarkdownPlusPlus.Chat
             int newline = line.IndexOfAny(new[] { '\r', '\n' });
             if (newline >= 0) line = line.Substring(0, newline).Trim();
             if (line.Length > TitleLength) line = line.Substring(0, TitleLength).TrimEnd() + "…";
-            return line.Length == 0 ? "새 대화" : line;
+            return line.Length == 0 ? UiText.T("새 대화", "New chat") : line;
         }
 
         /// <summary>최근 순. 읽지 못한 파일은 빠진다.</summary>
@@ -83,7 +84,7 @@ namespace AIMarkdownPlusPlus.Chat
                 JObject record = ReadRecord(folderKey, id);
                 if (record == null) continue;
 
-                items.Add(new ConversationSummary(id, (string)record["title"] ?? "새 대화", ReadTime(record["updatedAt"])));
+                items.Add(new ConversationSummary(id, (string)record["title"] ?? UiText.T("새 대화", "New chat"), ReadTime(record["updatedAt"])));
             }
 
             return items

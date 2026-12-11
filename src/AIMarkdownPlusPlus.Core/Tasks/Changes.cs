@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using AIMarkdownPlusPlus.Core;
 
 namespace AIMarkdownPlusPlus.Core.Tasks
 {
@@ -130,12 +131,12 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                 string replace = Normalize(edits[i].Replace);
                 if (find.Length == 0)
                 {
-                    problem = label + ": find가 비어 있다. 바꿀 곳의 글을 그대로 넣어라.";
+                    problem = label + CoreText.T(": find가 비어 있다. 바꿀 곳의 글을 그대로 넣어라.", ": find is empty. Put the exact text to change.");
                     return false;
                 }
                 if (find == replace)
                 {
-                    problem = label + ": find와 replace가 같다. 바뀌는 것이 없는 편집은 빼라.";
+                    problem = label + CoreText.T(": find와 replace가 같다. 바뀌는 것이 없는 편집은 빼라.", ": find and replace are the same. Leave out edits that change nothing.");
                     return false;
                 }
 
@@ -148,13 +149,13 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                 }
                 if (count == 0)
                 {
-                    problem = label + ": find의 글이 파일에 없다(앞의 편집을 적용한 뒤 기준). read_file로 지금 내용을 읽고 " +
-                              "줄 번호 접두사(\"  12| \")를 뺀 글을 공백까지 그대로 넣어라.";
+                    problem = label + CoreText.T(": find의 글이 파일에 없다(앞의 편집을 적용한 뒤 기준). read_file로 지금 내용을 읽고 ", ": the find text is not in the file (after applying the earlier edits). Read the current content with read_file and ") +
+                              CoreText.T("줄 번호 접두사(\"  12| \")를 뺀 글을 공백까지 그대로 넣어라.", "copy the text exactly, including whitespace, without the line-number prefix (\"  12| \").");
                     return false;
                 }
                 if (count > 1)
                 {
-                    problem = label + ": find의 글이 " + count + "군데 있다. 앞뒤 줄을 더 넣어 한 군데만 맞게 하라.";
+                    problem = label + CoreText.T(": find의 글이 ", ": the find text appears ") + count + CoreText.T("군데 있다. 앞뒤 줄을 더 넣어 한 군데만 맞게 하라.", " times. Add surrounding lines so it matches only once.");
                     return false;
                 }
 
@@ -229,7 +230,7 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             text.Append("+++ b/").Append(path).Append('\n');
             if (added == 0 && removed == 0)
             {
-                text.Append("(줄 내용은 같다. 줄 끝 공백이나 줄바꿈만 바뀌었다)\n");
+                text.Append(CoreText.T("(줄 내용은 같다. 줄 끝 공백이나 줄바꿈만 바뀌었다)\n", "(Same line text. Only trailing whitespace or line endings changed)\n"));
                 return new Result(text.ToString(), 0, 0);
             }
 

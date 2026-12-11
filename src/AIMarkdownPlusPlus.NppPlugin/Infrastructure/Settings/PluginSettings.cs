@@ -37,6 +37,9 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
 
         // 일반
         public ThemeMode Theme { get; set; } = ThemeMode.FollowNpp;
+
+        /// <summary>화면 언어: "auto"(Windows 표시 언어), "ko", "en". Notepad++를 다시 켜면 적용된다.</summary>
+        public string UiLanguage { get; set; } = "auto";
         public bool SyncScroll { get; set; } = true;
 
         /// <summary>렌더링할 확장자. 쉼표로 구분한다. 비어 있으면 모든 파일.</summary>
@@ -124,6 +127,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         {
             if (FileExtensions == null) FileExtensions = "";
             if (CustomCss == null) CustomCss = "";
+            UiLanguage = (UiLanguage ?? "").Trim().ToLowerInvariant();
+            if (UiLanguage != "ko" && UiLanguage != "en") UiLanguage = "auto";
             WorkFolder = (WorkFolder ?? "").Trim();
             AiProvider = (AiProvider ?? "").Trim().ToLowerInvariant();
             ClaudeModel = (ClaudeModel ?? "").Trim();

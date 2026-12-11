@@ -8,6 +8,7 @@ using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using AIMarkdownPlusPlus.Infrastructure.Localization;
 
 namespace AIMarkdownPlusPlus.Infrastructure.Web
 {
@@ -128,8 +129,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                     State = WebViewState.RuntimeMissing;
                     Logger.Warn("WebView2 runtime not found");
                     ShowNotice(
-                        "WebView2 런타임이 설치되어 있지 않아 이 패널을 표시할 수 없습니다.",
-                        "런타임 내려받기 페이지 열기", RuntimeDownloadUrl);
+                        UiText.T("WebView2 런타임이 설치되어 있지 않아 이 패널을 표시할 수 없습니다.", "This panel cannot be shown because the WebView2 runtime is not installed."),
+                        UiText.T("런타임 내려받기 페이지 열기", "Open the runtime download page"), RuntimeDownloadUrl);
                     return;
                 }
 
@@ -177,7 +178,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                 State = WebViewState.Failed;
                 Logger.Error(_tag + "WebView2 initialization failed", ex);
                 ShowNotice(
-                    "패널을 초기화하지 못했습니다. 자세한 내용은 로그 파일을 확인하세요.\r\n" + Logger.FilePath,
+                    UiText.T("패널을 초기화하지 못했습니다. 자세한 내용은 로그 파일을 확인하세요.\r\n", "Could not initialize the panel. See the log file for details.\r\n") + Logger.FilePath,
                     null, null);
             }
         }
@@ -393,7 +394,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                     State = WebViewState.Failed;
                     DisposeControl();
                     ShowNotice(
-                        "패널의 WebView2 프로세스가 반복해서 종료되어 중단했습니다. 패널을 닫았다가 다시 열어 주세요.\r\n" +
+                        UiText.T("패널의 WebView2 프로세스가 반복해서 종료되어 중단했습니다. 패널을 닫았다가 다시 열어 주세요.\r\n", "The panel\'s WebView2 process kept exiting, so it was stopped. Close the panel and open it again.\r\n") +
                         Logger.FilePath, null, null);
                     return;
                 }

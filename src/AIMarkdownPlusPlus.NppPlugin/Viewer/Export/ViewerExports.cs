@@ -7,6 +7,7 @@ using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using AIMarkdownPlusPlus.Infrastructure.Modules;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
 using Newtonsoft.Json.Linq;
+using AIMarkdownPlusPlus.Infrastructure.Localization;
 
 namespace AIMarkdownPlusPlus.Viewer.Export
 {
@@ -20,7 +21,7 @@ namespace AIMarkdownPlusPlus.Viewer.Export
     internal sealed class ViewerExports
     {
         private const string SnapshotExpression = "window.AimdppExport ? window.AimdppExport.snapshot() : null";
-        private const string NotReadyMessage = "내보낼 미리보기가 없습니다. 미리보기를 열고 문서가 표시된 뒤에 다시 시도하세요.";
+        private static string NotReadyMessage => UiText.T("내보낼 미리보기가 없습니다. 미리보기를 열고 문서가 표시된 뒤에 다시 시도하세요.", "There is no preview to export. Open the preview, wait for the document to show, and try again.");
 
         private readonly ModuleContext _context;
         private readonly Func<bool> _hasContent;
@@ -38,13 +39,13 @@ namespace AIMarkdownPlusPlus.Viewer.Export
         /// <param name="path">저장할 경로. null이면 사용자에게 묻는다.</param>
         public Task ExportHtmlAsync(string path = null)
         {
-            return Guarded("HTML로 내보내기", async () =>
+            return Guarded(UiText.T("HTML로 내보내기", "Export to HTML"), async () =>
             {
                 DocumentInfo document = _context.Host.GetCurrentDocument();
                 string html = await BuildHtmlAsync(document, false);
                 if (html == null) return;
 
-                path = path ?? AskPath(document, "html", "HTML 파일 (*.html)|*.html|모든 파일 (*.*)|*.*");
+                path = path ?? AskPath(document, "html", UiText.T("HTML 파일 (*.html)|*.html|모든 파일 (*.*)|*.*", "HTML files (*.html)|*.html|All files (*.*)|*.*"));
                 if (path == null) return;
 
                 await Task.Run(() => File.WriteAllText(path, html, new UTF8Encoding(false)));
@@ -57,7 +58,7 @@ namespace AIMarkdownPlusPlus.Viewer.Export
         /// <param name="path">저장할 경로. null이면 사용자에게 묻는다.</param>
         public Task ExportPdfAsync(string path = null)
         {
-            return Guarded("PDF로 내보내기", async () =>
+            return Guarded(UiText.T("PDF로 내보내기", "Export to PDF"), async () =>
             {
                 if (!_hasContent())
                 {
@@ -66,14 +67,14 @@ namespace AIMarkdownPlusPlus.Viewer.Export
                 }
 
                 DocumentInfo document = _context.Host.GetCurrentDocument();
-                path = path ?? AskPath(document, "pdf", "PDF 파일 (*.pdf)|*.pdf|모든 파일 (*.*)|*.*");
+                path = path ?? AskPath(document, "pdf", UiText.T("PDF 파일 (*.pdf)|*.pdf|모든 파일 (*.*)|*.*", "PDF files (*.pdf)|*.pdf|All files (*.*)|*.*"));
                 if (path == null) return;
 
                 PluginSettings settings = _context.Settings.Current;
                 bool ok = await _context.Page.PrintToPdfAsync(path, PdfExporter.ToPrintOptions(settings));
                 if (!ok)
                 {
-                    throw new IOException("PDF 파일을 만들지 못했습니다. 파일이 다른 프로그램에서 열려 있는지 확인하세요.");
+                    throw new IOException(UiText.T("PDF 파일을 만들지 못했습니다. 파일이 다른 프로그램에서 열려 있는지 확인하세요.", "Could not create the PDF file. Check whether it is open in another program."));
                 }
                 Logger.Info("Exported PDF to " + path);
 
@@ -84,7 +85,7 @@ namespace AIMarkdownPlusPlus.Viewer.Export
         /// <summary>서식이 있는 HTML과 Markdown 원문(일반 텍스트)을 함께 클립보드에 넣는다.</summary>
         public Task CopyHtmlAsync()
         {
-            return Guarded("HTML로 클립보드에 복사", async () =>
+            return Guarded(UiText.T("HTML로 클립보드에 복사", "Copy HTML to clipboard"), async () =>
             {
                 DocumentInfo document = _context.Host.GetCurrentDocument();
                 string source = _context.Editor.GetText();
@@ -136,7 +137,7 @@ namespace AIMarkdownPlusPlus.Viewer.Export
             catch (Exception ex)
             {
                 Logger.Error("Export failed: " + operation, ex);
-                _context.Dialogs.ShowError(operation + "에 실패했습니다.\r\n\r\n" + ex.Message);
+                _context.Dialogs.ShowError(operation + UiText.T("에 실패했습니다.\r\n\r\n", " failed.\r\n\r\n") + ex.Message);
             }
         }
 

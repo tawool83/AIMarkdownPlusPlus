@@ -14,6 +14,7 @@ using AIMarkdownPlusPlus.Infrastructure.Settings;
 using AIMarkdownPlusPlus.Infrastructure.Web;
 using AIMarkdownPlusPlus.Viewer;
 using Kbg.NppPluginNET.PluginInfrastructure;
+using AIMarkdownPlusPlus.Infrastructure.Localization;
 
 namespace AIMarkdownPlusPlus
 {
@@ -231,8 +232,8 @@ namespace AIMarkdownPlusPlus
                 _slots.Select(slot => slot.Manifest),
                 new[]
                 {
-                    new MenuCommandSpec(SettingsCommand, "설정...", 900),
-                    new MenuCommandSpec(AboutCommand, "정보", 910),
+                    new MenuCommandSpec(SettingsCommand, UiText.T("설정...", "Settings..."), 900),
+                    new MenuCommandSpec(AboutCommand, UiText.T("정보", "About"), 910),
                 });
 
             foreach (MenuEntry entry in entries)
@@ -275,10 +276,10 @@ namespace AIMarkdownPlusPlus
 
         private string StartupErrorText()
         {
-            return PluginInfo.Name + "을(를) 시작하지 못했습니다.\r\n\r\n" +
-                   "플러그인 폴더의 DLL이 빠졌거나 손상됐을 수 있습니다. 플러그인을 다시 설치해 주세요.\r\n" +
+            return PluginInfo.Name + UiText.T("을(를) 시작하지 못했습니다.\r\n\r\n", " could not start.\r\n\r\n") +
+                   UiText.T("플러그인 폴더의 DLL이 빠졌거나 손상됐을 수 있습니다. 플러그인을 다시 설치해 주세요.\r\n", "A DLL in the plugin folder may be missing or damaged. Please reinstall the plugin.\r\n") +
                    PluginInfo.PluginDirectory + "\r\n\r\n" +
-                   "자세한 내용: " + Logger.FilePath;
+                   UiText.T("자세한 내용: ", "Details: ") + Logger.FilePath;
         }
 
         /// <summary>
@@ -473,7 +474,7 @@ namespace AIMarkdownPlusPlus
             {
                 Logger.Error("Command failed: " + slot.Manifest.Name + "." + key, ex);
                 MessageBox.Show(new NppWindow(),
-                    "명령을 실행하지 못했습니다.\r\n자세한 내용은 설정 폴더의 로그(plugin.log)를 확인해 주세요.",
+                    UiText.T("명령을 실행하지 못했습니다.\r\n자세한 내용은 설정 폴더의 로그(plugin.log)를 확인해 주세요.", "The command failed.\r\nSee the log (plugin.log) in the settings folder for details."),
                     PluginInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -672,17 +673,17 @@ namespace AIMarkdownPlusPlus
             MessageBox.Show(
                 new NppWindow(),
                 PluginInfo.Name + " " + PluginInfo.Version + "\r\n" +
-                "Notepad++용 Markdown 뷰어 + AI 채팅 플러그인\r\n\r\n" +
-                "MarkdownViewer++ (Savas Ziplies, MIT)에서 출발했습니다.\r\n\r\n" +
-                "사용한 라이브러리\r\n" +
+                UiText.T("Notepad++용 Markdown 뷰어 + AI 채팅 플러그인\r\n\r\n", "Markdown viewer + AI chat plugin for Notepad++\r\n\r\n") +
+                UiText.T("MarkdownViewer++ (Savas Ziplies, MIT)에서 출발했습니다.\r\n\r\n", "Based on MarkdownViewer++ (Savas Ziplies, MIT).\r\n\r\n") +
+                UiText.T("사용한 라이브러리\r\n", "Libraries\r\n") +
                 "  Markdig (BSD-2-Clause)\r\n" +
                 "  highlight.js (BSD-3-Clause)\r\n" +
                 "  Microsoft Edge WebView2 SDK (BSD-3-Clause)\r\n" +
                 "  Newtonsoft.Json (MIT)\r\n" +
                 "  NppCSharpPluginPack (Apache-2.0)\r\n" +
-                "라이선스 전문: " + System.IO.Path.Combine(PluginInfo.PluginDirectory, "licenses") + "\r\n\r\n" +
-                "설정과 로그: " + _configDirectory,
-                PluginInfo.Name + " 정보", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                UiText.T("라이선스 전문: ", "Licenses: ") + System.IO.Path.Combine(PluginInfo.PluginDirectory, "licenses") + "\r\n\r\n" +
+                UiText.T("설정과 로그: ", "Settings and log: ") + _configDirectory,
+                PluginInfo.Name + UiText.T(" 정보", " - About"), MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 }

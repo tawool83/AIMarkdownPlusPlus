@@ -7,6 +7,7 @@ using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using AIMarkdownPlusPlus.Infrastructure.Modules;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
+using AIMarkdownPlusPlus.Infrastructure.Localization;
 
 namespace AIMarkdownPlusPlus.Chat
 {
@@ -108,7 +109,7 @@ namespace AIMarkdownPlusPlus.Chat
                 ? _workspace.Root
                 : _context.Host.GetCurrentDocument().Directory;
 
-            string chosen = _context.Dialogs.ShowFolderPicker("AI 채팅이 다룰 작업 폴더를 고르세요.", initial);
+            string chosen = _context.Dialogs.ShowFolderPicker(UiText.T("AI 채팅이 다룰 작업 폴더를 고르세요.", "Choose the work folder for AI chat."), initial);
             if (chosen == null) return;
 
             Choose(chosen);
@@ -120,7 +121,7 @@ namespace AIMarkdownPlusPlus.Chat
             DocumentInfo document = _context.Host.GetCurrentDocument();
             if (document.IsUntitled || string.IsNullOrEmpty(document.Directory))
             {
-                _context.Dialogs.ShowInfo("현재 문서가 아직 저장되지 않아 폴더를 알 수 없습니다. 문서를 저장한 뒤 다시 시도해 주세요.");
+                _context.Dialogs.ShowInfo(UiText.T("현재 문서가 아직 저장되지 않아 폴더를 알 수 없습니다. 문서를 저장한 뒤 다시 시도해 주세요.", "The current document has not been saved, so its folder is unknown. Save it and try again."));
                 return;
             }
 
@@ -184,7 +185,7 @@ namespace AIMarkdownPlusPlus.Chat
             }
             if (!workspace.Exists())
             {
-                _context.Dialogs.ShowError("폴더를 찾을 수 없습니다.\r\n" + workspace.Root);
+                _context.Dialogs.ShowError(UiText.T("폴더를 찾을 수 없습니다.\r\n", "Folder not found.\r\n") + workspace.Root);
                 return;
             }
 
@@ -228,14 +229,14 @@ namespace AIMarkdownPlusPlus.Chat
         {
             if (summary != null && !summary.Exists)
             {
-                _context.Dialogs.ShowError("폴더를 찾을 수 없습니다.\r\n" + workspace.Root);
+                _context.Dialogs.ShowError(UiText.T("폴더를 찾을 수 없습니다.\r\n", "Folder not found.\r\n") + workspace.Root);
                 Refresh();
                 return;
             }
 
             if (summary != null && summary.Truncated && !_context.Dialogs.Confirm(
-                    "이 폴더는 파일이 20,000개가 넘거나 세는 데 시간이 오래 걸립니다.\r\n" +
-                    "그래도 작업 폴더로 쓸까요?\r\n\r\n" + workspace.Root))
+                    UiText.T("이 폴더는 파일이 20,000개가 넘거나 세는 데 시간이 오래 걸립니다.\r\n", "This folder has more than 20,000 files or takes too long to count.\r\n") +
+                    UiText.T("그래도 작업 폴더로 쓸까요?\r\n\r\n", "Use it as the work folder anyway?\r\n\r\n") + workspace.Root))
             {
                 Refresh();
                 return;
@@ -376,13 +377,13 @@ namespace AIMarkdownPlusPlus.Chat
             }
             else if (hadWorkspace)
             {
-                PostNotice("이전 작업 폴더는 Notepad++ 폴더 창에 남아 있습니다. 필요 없으면 폴더 창에서 마우스 오른쪽 버튼으로 제거하세요.");
+                PostNotice(UiText.T("이전 작업 폴더는 Notepad++ 폴더 창에 남아 있습니다. 필요 없으면 폴더 창에서 마우스 오른쪽 버튼으로 제거하세요.", "The previous work folder stays in the Notepad++ Folder as Workspace panel. Right-click it there to remove it if you no longer need it."));
             }
         }
 
         private void PostFolderPanelHelp()
         {
-            PostNotice("Notepad++ 폴더 창을 자동으로 열지 못했습니다. 메뉴 [보기 > 폴더를 작업 영역으로]에서 이 폴더를 직접 추가해 주세요.");
+            PostNotice(UiText.T("Notepad++ 폴더 창을 자동으로 열지 못했습니다. 메뉴 [보기 > 폴더를 작업 영역으로]에서 이 폴더를 직접 추가해 주세요.", "Could not open the Notepad++ Folder as Workspace panel automatically. Add this folder yourself from View > Folder as Workspace."));
         }
 
         private void PostNotice(string text)

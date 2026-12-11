@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text;
+using AIMarkdownPlusPlus.Infrastructure.Localization;
 
 namespace AIMarkdownPlusPlus.Chat
 {
@@ -15,7 +16,7 @@ namespace AIMarkdownPlusPlus.Chat
         public ChatAttachment(string kind, string name, string content)
         {
             Kind = kind == SelectionKind || kind == ChangesKind ? kind : DocumentKind;
-            Name = string.IsNullOrEmpty(name) ? "문서" : name;
+            Name = string.IsNullOrEmpty(name) ? UiText.T("문서", "document") : name;
             Content = content ?? "";
             Lines = CountLines(Content);
         }
@@ -85,8 +86,8 @@ namespace AIMarkdownPlusPlus.Chat
 
         public static string TooLarge(int chars)
         {
-            return "붙일 내용이 너무 큽니다(" + chars.ToString("N0") + "자). 한 번에 " + MaxChars.ToString("N0") +
-                   "자까지 붙일 수 있습니다. 선택 영역으로 줄여 주세요.";
+            return UiText.T("붙일 내용이 너무 큽니다(", "The attachment is too large (") + chars.ToString("N0") + UiText.T("자). 한 번에 ", " characters). You can attach up to ") + MaxChars.ToString("N0") +
+                   UiText.T("자까지 붙일 수 있습니다. 선택 영역으로 줄여 주세요.", " characters at a time. Attach a selection instead.");
         }
 
         private static string EscapeAttribute(string value)

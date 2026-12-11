@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using AIMarkdownPlusPlus.Core;
 
 namespace AIMarkdownPlusPlus.Core.Providers
 {
@@ -138,7 +139,7 @@ namespace AIMarkdownPlusPlus.Core.Providers
                 messages.Add(new JObject
                 {
                     ["role"] = "assistant",
-                    ["content"] = blocks != null && blocks.Count > 0 ? (JToken)blocks : (turn.Text.Length > 0 ? turn.Text : "(답 없음)"),
+                    ["content"] = blocks != null && blocks.Count > 0 ? (JToken)blocks : (turn.Text.Length > 0 ? turn.Text : CoreText.T("(답 없음)", "(no answer)")),
                 });
             }
             body["messages"] = messages;
