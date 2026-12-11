@@ -9,7 +9,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
     /// 설정 창. Design Ref: §5.1 — 디자이너 없이 코드로 만든 모달 WinForms 창이다.
     ///
     /// 쓰는 법: 현재 설정으로 만들고, ShowDialog가 OK를 돌려주면 ApplyTo로 설정에 옮긴다.
-    /// 취소하면 아무것도 바뀌지 않는다. 설정 창에 없는 항목(ActiveTab, DevToolsEnabled 등)은 건드리지 않는다.
+    /// 취소하면 아무것도 바뀌지 않는다. 설정 창에 없는 항목(DevToolsEnabled 등)은 건드리지 않는다.
     /// </summary>
     internal sealed class SettingsDialog : Form
     {

@@ -177,9 +177,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Docking
         /// <summary>웹이 app.init을 적용했다. 호스트와 웹 사이의 왕복이 끝났다는 뜻이다.</summary>
         private void OnWebInitialized(JObject payload)
         {
-            Logger.Info("[" + _name + "] Web initialized: theme=" + (string)payload["theme"] +
-                        ", aiEnabled=" + (string)payload["aiEnabled"] +
-                        ", activeTab=" + (string)payload["activeTab"]);
+            Logger.Info("[" + _name + "] Web initialized: theme=" + (string)payload["theme"]);
         }
 
         private void OnWebError(JObject payload)

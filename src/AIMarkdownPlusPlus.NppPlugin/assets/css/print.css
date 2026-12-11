@@ -20,13 +20,7 @@
     padding-top: 12px;
   }
 
-  /* 채팅 탭을 보고 있었더라도 미리보기 본문을 인쇄한다 */
-  #tab-chat {
-    display: none !important;
-  }
-
-  #tab-viewer,
-  #tab-viewer[hidden] {
+  #viewer {
     display: block !important;
     overflow: visible;
   }

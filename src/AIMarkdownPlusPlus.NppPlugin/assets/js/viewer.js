@@ -1,11 +1,12 @@
-// 미리보기 탭: 본문 교체, 코드 블록(하이라이팅·언어 라벨·복사 버튼), 문서 이미지, 링크, 스크롤 동기화.
+// 미리보기 페이지: 본문 교체, 코드 블록(하이라이팅·언어 라벨·복사 버튼), 문서 이미지, 링크, 스크롤 동기화.
 // Design Ref: §4.3 — 로직은 호스트(C#)에 두고 여기서는 화면 조작만 한다.
 import { on, post } from './bridge.js';
 
 const DOC_ORIGIN = 'https://doc.aimdpp.example';
 const COPIED_MS = 1500;
 
-const scroller = document.getElementById('tab-viewer');
+const scroller = document.getElementById('viewer');
+const customCss = document.getElementById('custom-css');
 const content = document.getElementById('content');
 const hljs = window.hljs;
 
@@ -17,8 +18,6 @@ const copyButtons = new Map();
 // 스크롤 동기화: data-line이 붙은 최상위 블록(문서 순서 = 줄 번호 순서)과 마지막으로 받은 위치.
 let anchors = [];
 let lastTarget = null;
-// 스크롤 동기화가 꺼져 있을 때, 탭을 떠났다가 돌아와도 보던 위치를 지키기 위한 값.
-let savedScrollTop = 0;
 
 /**
  * 문서가 가리키는 로컬 이미지를 호스트가 응답하는 주소로 바꾼다. data 주소는 그대로 둔다.
@@ -147,7 +146,7 @@ function topOf(element) {
  * 첫 블록 앞은 문서 시작(0줄, 0px), 마지막 블록 뒤는 문서 끝(lineCount줄, 본문 끝)과 보간한다.
  */
 function scrollToTarget(target) {
-  if (!target || scroller.hidden) return;
+  if (!target) return;
 
   if (anchors.length === 0) {
     // 줄 번호를 쓸 수 없으면 비율로 맞춘다.
@@ -250,18 +249,9 @@ on('viewer.scrollTo', (payload) => {
   scrollToTarget(payload);
 });
 
-scroller.addEventListener('scroll', () => {
-  if (!scroller.hidden) savedScrollTop = scroller.scrollTop;
-}, { passive: true });
-
-// 미리보기 탭이 다시 보이게 됐다. 숨겨져 있는 동안에는 위치를 잴 수 없어서 미뤄 둔 스크롤을 적용한다.
-window.addEventListener('aimdpp:tabshown', (event) => {
-  if (event.detail !== 'viewer') return;
-  if (lastTarget) {
-    scrollToTarget(lastTarget);
-  } else {
-    scroller.scrollTop = savedScrollTop;
-  }
+// 사용자 CSS. 미리보기에만 적용한다. Design Ref: workspace-chat §4.3
+on('viewer.config', (payload) => {
+  customCss.textContent = typeof payload.customCss === 'string' ? payload.customCss : '';
 });
 
 // 내보내기: 호스트가 ExecuteScript로 부른다. Design Ref: §4.3 내보내기

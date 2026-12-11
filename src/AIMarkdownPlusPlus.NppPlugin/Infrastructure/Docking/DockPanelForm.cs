@@ -15,6 +15,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Docking
     {
         private readonly int _commandIndex;
         private readonly string _title;
+        private readonly NppTbMsg _defaultSide;
         private bool _registered;
         private IntPtr _registrationData = IntPtr.Zero;
 
@@ -23,8 +24,10 @@ namespace AIMarkdownPlusPlus.Infrastructure.Docking
 
         /// <param name="commandIndex">이 패널을 여닫는 메뉴 명령의 순번. Notepad++가 패널을 복원할 때 이 명령을 부른다.</param>
         /// <param name="title">패널의 제목. Notepad++가 저장해 둔 배치를 찾는 데도 쓰이므로 바꾸지 않는다.</param>
-        public DockPanelForm(int commandIndex, string title)
+        /// <param name="dockBottom">처음 열 때 아래쪽에 붙인다. 아니면 오른쪽이다.</param>
+        public DockPanelForm(int commandIndex, string title, bool dockBottom = false)
         {
+            _defaultSide = dockBottom ? NppTbMsg.DWS_DF_CONT_BOTTOM : NppTbMsg.DWS_DF_CONT_RIGHT;
             _commandIndex = commandIndex;
             _title = title;
             Text = title;
@@ -57,7 +60,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Docking
                 hClient = Handle,
                 pszName = _title,
                 dlgID = _commandIndex,
-                uMask = NppTbMsg.DWS_DF_CONT_RIGHT,
+                uMask = _defaultSide,
                 pszModuleName = PluginInfo.ModuleFileName,
             };
 

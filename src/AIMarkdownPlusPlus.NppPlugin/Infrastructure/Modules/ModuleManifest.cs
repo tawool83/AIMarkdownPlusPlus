@@ -33,10 +33,20 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
         public IReadOnlyList<MenuCommandSpec> Commands { get; }
     }
 
+    /// <summary>패널을 처음 열 때 붙는 자리. 그 뒤로는 Notepad++가 사용자가 옮긴 자리를 기억한다.</summary>
+    public enum PanelSide
+    {
+        Right,
+        Bottom,
+    }
+
     public sealed class PanelSpec
     {
-        public PanelSpec(string title, string page, string toggleCommandKey, bool servesDocumentImages)
+        public PanelSpec(
+            string title, string page, string toggleCommandKey, bool servesDocumentImages,
+            PanelSide defaultSide = PanelSide.Right)
         {
+            DefaultSide = defaultSide;
             Title = title;
             Page = page;
             ToggleCommandKey = toggleCommandKey;
@@ -51,6 +61,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
 
         /// <summary>이 패널을 여닫는 명령의 Key.</summary>
         public string ToggleCommandKey { get; }
+
+        public PanelSide DefaultSide { get; }
 
         /// <summary>문서 이미지(doc 호스트) 요청에 응답하는지.</summary>
         public bool ServesDocumentImages { get; }

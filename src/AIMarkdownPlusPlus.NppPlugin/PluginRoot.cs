@@ -14,7 +14,6 @@ using AIMarkdownPlusPlus.Infrastructure.Settings;
 using AIMarkdownPlusPlus.Infrastructure.Web;
 using AIMarkdownPlusPlus.Viewer;
 using Kbg.NppPluginNET.PluginInfrastructure;
-using Newtonsoft.Json.Linq;
 
 namespace AIMarkdownPlusPlus
 {
@@ -157,8 +156,7 @@ namespace AIMarkdownPlusPlus
 
             foreach (ModuleSlot slot in _slots)
             {
-                // module-2에서 제거: 채팅 모듈이 자기 패널을 갖기 전까지는 미리보기 패널을 함께 쓴다.
-                PanelHost panel = slot.Panel ?? _slots[0].Panel;
+                PanelHost panel = slot.Panel;
 
                 var context = new ModuleContext(
                     _host, editor, panel.Router, panel.Page, _settings, clipboard, dialogs, _ui,
@@ -170,8 +168,14 @@ namespace AIMarkdownPlusPlus
 
             if (IsSmokeTest)
             {
-                _smokeProbe = new SmokeProbe(_ui, editor, _slots[0].Panel.Page, viewer, _settings, _configDirectory);
+                // 스모크 프로브만은 모듈을 직접 안다 (Design Ref: workspace-chat §9.2의 예외).
+                var chat = (ChatModule)_slots[1].Module;
+                ModuleSlot chatSlot = _slots[1];
+                _smokeProbe = new SmokeProbe(
+                    _ui, editor, _slots[0].Panel.Page, viewer, _settings, _configDirectory,
+                    () => RunModuleCommand(chatSlot, chatSlot.Manifest.Panel.ToggleCommandKey));
                 viewer.Rendered += _smokeProbe.OnViewerRendered;
+                chat.Rendered += _smokeProbe.OnChatRendered;
             }
 
             _settings.Changed += OnSettingsChanged;
@@ -183,6 +187,7 @@ namespace AIMarkdownPlusPlus
             PanelSpec spec = slot.Manifest.Panel;
             var options = new WebViewHostOptions
             {
+                Name = slot.Manifest.Name,
                 Page = spec.Page,
                 ServesDocumentImages = spec.ServesDocumentImages,
                 DevToolsEnabled = () => _settings.Current.DevToolsEnabled,
@@ -190,15 +195,14 @@ namespace AIMarkdownPlusPlus
                 RemoteImagesAllowed = () => _settings.Current.AllowRemoteImages,
             };
 
-            var panel = new PanelHost(slot.Manifest.Name, () => FormOf(slot), environment, options, InitPayload);
+            var panel = new PanelHost(
+                slot.Manifest.Name, () => FormOf(slot), environment, options, () => InitPayload(slot));
             panel.VisibilityChanged += visible => OnPanelVisibilityChanged(slot, visible);
             panel.WebReady += () =>
             {
                 IFeatureModule module = slot.Module;
                 if (module != null) SafeCall.Run(module.Name + ".OnWebReady", module.OnWebReady);
             };
-            // module-2에서 제거: 탭이 없어지면 이 메시지도 없어진다.
-            panel.Router.On("app.tabChanged", OnTabChanged);
             return panel;
         }
 
@@ -297,7 +301,9 @@ namespace AIMarkdownPlusPlus
         {
             if (slot.Form == null)
             {
-                slot.Form = new DockPanelForm(slot.ToggleCommand, slot.Manifest.Panel.Title);
+                slot.Form = new DockPanelForm(
+                    slot.ToggleCommand, slot.Manifest.Panel.Title,
+                    slot.Manifest.Panel.DefaultSide == PanelSide.Bottom);
                 slot.Form.ClosedByUser += () => OnPanelVisibilityChanged(slot, false);
             }
             return slot.Form;
@@ -521,30 +527,18 @@ namespace AIMarkdownPlusPlus
 
         // ── app.* 메시지 ─────────────────────────────────────────────────────
 
-        /// <summary>app.init의 payload. module-2에서 { panel, theme, pluginName, version }으로 줄어든다.</summary>
-        private object InitPayload()
+        /// <summary>app.init의 payload. Design Ref: workspace-chat §4.2</summary>
+        private object InitPayload(ModuleSlot slot)
         {
-            PluginSettings settings = _settings.Current;
-            _lastTheme = ResolveTheme(settings);
+            _lastTheme = ResolveTheme(_settings.Current);
 
             return new
             {
+                panel = slot.Manifest.Name,
                 theme = _lastTheme,
-                customCss = settings.CustomCss,
-                aiEnabled = settings.AiEnabled,
-                activeTab = ActiveTabFor(settings),
                 pluginName = PluginInfo.Name,
                 version = PluginInfo.Version,
             };
-        }
-
-        private void OnTabChanged(JObject payload)
-        {
-            string tab = (string)payload["tab"];
-            if (tab != PluginSettings.ViewerTab && tab != PluginSettings.ChatTab) return;
-            if (tab == _settings.Current.ActiveTab) return;
-
-            _settings.Update(settings => settings.ActiveTab = tab);
         }
 
         private void OnSettingsChanged(PluginSettings settings)
@@ -554,13 +548,8 @@ namespace AIMarkdownPlusPlus
                 SyncMenu(settings);
                 HideUnavailablePanels();
 
-                _lastTheme = ResolveTheme(settings);
-                ForEachPanel(panel =>
-                {
-                    panel.ApplyDevToolsSetting();
-                    panel.Post("app.theme", new { theme = _lastTheme, customCss = settings.CustomCss });
-                    panel.Post("app.config", new { aiEnabled = settings.AiEnabled, activeTab = ActiveTabFor(settings) });
-                });
+                ForEachPanel(panel => panel.ApplyDevToolsSetting());
+                PostThemeIfChanged();
             });
 
             ForEachModule("OnSettingsChanged", module => module.OnSettingsChanged(settings));
@@ -572,7 +561,11 @@ namespace AIMarkdownPlusPlus
             if (theme == _lastTheme) return;
 
             _lastTheme = theme;
-            ForEachPanel(panel => panel.Post("app.theme", new { theme, customCss = _settings.Current.CustomCss }));
+            // 아직 열지 않은 패널에는 보내지 않는다. 열릴 때 app.init이 테마를 싣고 간다.
+            ForEachPanel(panel =>
+            {
+                if (panel.Router.IsReady) panel.Post("app.theme", new { theme });
+            });
         }
 
         /// <summary>Design Ref: §4.3 테마 — "Notepad++ 따라가기"이면 Notepad++의 다크 모드를 따른다.</summary>
@@ -581,12 +574,6 @@ namespace AIMarkdownPlusPlus
             bool dark = settings.Theme == ThemeMode.Dark ||
                         (settings.Theme == ThemeMode.FollowNpp && _host.IsDarkMode());
             return dark ? "dark" : "light";
-        }
-
-        /// <summary>AI가 꺼져 있으면 채팅 탭이 없으므로 항상 미리보기 탭이다. Plan FR-12</summary>
-        private static string ActiveTabFor(PluginSettings settings)
-        {
-            return settings.AiEnabled ? settings.ActiveTab : PluginSettings.ViewerTab;
         }
 
         // ── 메뉴 상태 ────────────────────────────────────────────────────────

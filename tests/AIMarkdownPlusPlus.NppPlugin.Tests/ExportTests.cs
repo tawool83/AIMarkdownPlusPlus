@@ -439,14 +439,13 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         [Fact]
         public void Settings_that_the_dialog_does_not_show_are_left_alone()
         {
-            var target = new PluginSettings { ActiveTab = PluginSettings.ChatTab, DevToolsEnabled = true };
+            var target = new PluginSettings { DevToolsEnabled = true };
 
             using (var dialog = new SettingsDialog(new PluginSettings()))
             {
                 dialog.ApplyTo(target);
             }
 
-            Assert.Equal(PluginSettings.ChatTab, target.ActiveTab);
             Assert.True(target.DevToolsEnabled);
         }
     }

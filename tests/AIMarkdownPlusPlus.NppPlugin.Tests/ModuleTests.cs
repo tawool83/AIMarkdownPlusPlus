@@ -146,6 +146,52 @@ namespace AIMarkdownPlusPlus.Tests
         }
 
         [Fact]
+        public void Chat_has_its_own_panel_and_page()
+        {
+            Assert.Equal("chat.html", ChatManifest.Value.Panel.Page);
+            Assert.NotEqual(ViewerManifest.Value.Panel.Title, ChatManifest.Value.Panel.Title);
+            Assert.False(ChatManifest.Value.Panel.ServesDocumentImages);
+            Assert.True(ViewerManifest.Value.Panel.ServesDocumentImages);
+        }
+
+        [Fact]
+        public void Panel_pages_exist_and_share_one_content_security_policy()
+        {
+            // Design Ref: workspace-chat §7 — 채팅 페이지도 네트워크에 나가지 않는다.
+            var csp = new Regex("Content-Security-Policy\"\\s+content=\"(?<value>[^\"]+)\"");
+            var policies = new List<string>();
+            foreach (ModuleManifest module in new[] { ViewerManifest.Value, ChatManifest.Value })
+            {
+                string path = Path.Combine(PluginSourceRoot(), "assets", module.Panel.Page);
+                Assert.True(File.Exists(path), "페이지가 없습니다: " + path);
+
+                string html = File.ReadAllText(path);
+                Match match = csp.Match(html);
+                Assert.True(match.Success, module.Panel.Page + "에 CSP가 없습니다.");
+                policies.Add(match.Groups["value"].Value);
+                Assert.DoesNotContain("connect-src", match.Groups["value"].Value);
+                Assert.DoesNotMatch(new Regex("<script(?![^>]*\\ssrc=)"), html);
+            }
+            Assert.Single(policies.Distinct());
+        }
+
+        [Fact]
+        public void Viewer_page_has_no_tabs()
+        {
+            string assets = Path.Combine(PluginSourceRoot(), "assets");
+            string index = File.ReadAllText(Path.Combine(assets, "index.html"));
+
+            Assert.DoesNotContain("tab-bar", index);
+            Assert.DoesNotContain("tab-chat", index);
+            foreach (string script in Directory.GetFiles(Path.Combine(assets, "js"), "*.js"))
+            {
+                string source = File.ReadAllText(script);
+                Assert.DoesNotContain("app.tabChanged", source);
+                Assert.DoesNotContain("app.config", source);
+            }
+        }
+
+        [Fact]
         public void Viewer_panel_keeps_the_title_saved_docking_layouts_use()
         {
             Assert.Equal(PluginInfo.Name, ViewerManifest.Value.Panel.Title);

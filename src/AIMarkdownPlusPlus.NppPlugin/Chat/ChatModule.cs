@@ -1,35 +1,39 @@
+using System;
+using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using AIMarkdownPlusPlus.Infrastructure.Modules;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
+using Newtonsoft.Json.Linq;
 
 namespace AIMarkdownPlusPlus.Chat
 {
     /// <summary>
-    /// AI 채팅 모듈. Design Ref: §5.3
-    /// 1단계에서는 자리만 둔다. 웹의 채팅 탭은 "준비 중"을 보여준다.
-    /// 2단계에서 Core의 AI 공급자를 연결하고 chat.* 메시지를 처리한다.
+    /// AI 채팅 모듈. 채팅 패널(chat.html)의 주인이다. Design Ref: workspace-chat §4.4, §5.3
+    ///
+    /// module-2: 패널을 띄우고 작업 폴더가 없는 상태를 보여준다.
+    /// 작업 폴더는 module-3, 대화는 C 단계에서 추가한다.
     /// </summary>
     public sealed class ChatModule : IFeatureModule
     {
+        private ModuleContext _context;
+
         public string Name => "chat";
 
-        private ModuleContext _context;
+        /// <summary>웹이 작업 폴더 상태를 화면에 반영했다. 진단과 smoke test에 쓴다.</summary>
+        public event Action<JObject> Rendered;
 
         public void Initialize(ModuleContext context)
         {
             _context = context;
+
+            context.Web.On("chat.rendered", OnRendered);
+            context.Web.On("chat.pickWorkspace", payload => PostNotReady());
+            context.Web.On("chat.revealWorkspace", payload => PostNotReady());
         }
 
         public void Execute(string commandKey)
         {
-            if (commandKey != ChatManifest.Toggle) return;
-
-            // module-1: 채팅 패널이 아직 없다. 미리보기 패널을 열고 채팅 탭으로 간다 (1단계 동작).
-            // module-2에서 이 명령은 호스트가 처리하는 패널 여닫기가 되어 여기로 오지 않는다.
-            _context.Panel.Show();
-            if (_context.Settings.Current.ActiveTab != PluginSettings.ChatTab)
-            {
-                _context.Settings.Update(settings => settings.ActiveTab = PluginSettings.ChatTab);
-            }
+            // 패널 여닫기는 호스트가 처리한다. 그 밖의 명령은 module-3에서 추가한다.
+            Logger.Warn("Chat: unknown command " + commandKey);
         }
 
         public void OnNotification(NppNotification notification)
@@ -42,6 +46,8 @@ namespace AIMarkdownPlusPlus.Chat
 
         public void OnWebReady()
         {
+            // 새로 로드된 페이지는 이전 상태를 모른다.
+            PostWorkspace();
         }
 
         public void OnSettingsChanged(PluginSettings settings)
@@ -50,6 +56,33 @@ namespace AIMarkdownPlusPlus.Chat
 
         public void Shutdown()
         {
+        }
+
+        private void PostWorkspace()
+        {
+            _context.Web.Post("chat.workspace", new
+            {
+                state = "none",
+                name = (string)null,
+                path = (string)null,
+                fileCount = (int?)null,
+                documentCount = (int?)null,
+                truncated = false,
+                scanning = false,
+            });
+        }
+
+        private void PostNotReady()
+        {
+            _context.Web.Post("chat.notice", new { kind = "info", text = "작업 폴더 지정은 아직 준비 중입니다." });
+        }
+
+        private void OnRendered(JObject payload)
+        {
+            Logger.Info("Chat rendered: state=" + (string)payload["state"]);
+
+            Action<JObject> handler = Rendered;
+            if (handler != null) handler(payload);
         }
     }
 }

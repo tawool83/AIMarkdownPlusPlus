@@ -30,10 +30,9 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
     /// </summary>
     public sealed class PluginSettings
     {
-        public const string ViewerTab = "viewer";
-        public const string ChatTab = "chat";
+        public const int CurrentSchemaVersion = 2;
 
-        public int SchemaVersion { get; set; } = 1;
+        public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
         // 일반
         public ThemeMode Theme { get; set; } = ThemeMode.FollowNpp;
@@ -52,8 +51,6 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         /// Plan NFR: AI 기능이 꺼져 있으면 외부로 나가는 네트워크 호출이 없다.
         /// </summary>
         public bool AllowRemoteImages { get; set; }
-
-        public string ActiveTab { get; set; } = ViewerTab;
 
         // 내보내기
         public PdfOrientation PdfOrientation { get; set; } = PdfOrientation.Portrait;
@@ -78,7 +75,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             if (FileExtensions == null) FileExtensions = "";
             if (CustomCss == null) CustomCss = "";
 
-            if (ActiveTab != ViewerTab && ActiveTab != ChatTab) ActiveTab = ViewerTab;
+            // 2: ActiveTab이 없어졌다 (채팅이 별도 패널이 됐다). 이전 파일의 값은 읽을 때 버려진다.
+            SchemaVersion = CurrentSchemaVersion;
             if (!Enum.IsDefined(typeof(ThemeMode), Theme)) Theme = ThemeMode.FollowNpp;
             if (!Enum.IsDefined(typeof(PdfOrientation), PdfOrientation)) PdfOrientation = PdfOrientation.Portrait;
             if (!Enum.IsDefined(typeof(PdfPageSize), PdfPageSize)) PdfPageSize = PdfPageSize.A4;

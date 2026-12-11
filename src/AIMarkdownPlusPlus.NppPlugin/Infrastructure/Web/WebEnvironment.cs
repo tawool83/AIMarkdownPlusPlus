@@ -16,10 +16,23 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
     {
         private readonly string _userDataFolder;
         private Task<CoreWebView2Environment> _task;
+        private bool _loaderPrepared;
 
         public WebEnvironment(string userDataFolder)
         {
             _userDataFolder = userDataFolder;
+        }
+
+        /// <summary>
+        /// WebView2Loader.dll을 찾을 폴더를 알려 준다. WebView2의 다른 API보다 먼저, 프로세스에서 한 번만 해야 한다.
+        /// (두 번째로 부르면 예외가 난다. 패널이 둘이므로 여기서 한 번으로 묶는다.)
+        /// </summary>
+        public void PrepareLoader()
+        {
+            if (_loaderPrepared) return;
+
+            CoreWebView2Environment.SetLoaderDllFolderPath(PluginInfo.PluginDirectory);
+            _loaderPrepared = true;
         }
 
         /// <summary>환경을 돌려준다. 처음 부를 때 만들고, 만들기에 실패했으면 다음에 다시 시도한다.</summary>

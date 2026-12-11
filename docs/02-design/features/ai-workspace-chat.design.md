@@ -222,6 +222,7 @@ public sealed class PanelSpec
     public string Page { get; }                 // "index.html", "chat.html"
     public string ToggleCommandKey { get; }     // 이 패널을 여닫는 명령의 Key
     public bool ServesDocumentImages { get; }   // doc.aimdpp.example 요청을 처리하는가
+    public PanelSide DefaultSide { get; }       // 처음 열 때 붙는 자리. Right 또는 Bottom
 }
 
 public sealed class MenuCommandSpec
@@ -384,6 +385,7 @@ C 단계에서 `chat.send`, `chat.delta` 등을 추가한다(§12.1).
 #### 공유 환경 (`WebEnvironment`)
 
 - `CoreWebView2Environment.CreateAsync(null, userDataFolder, null)`를 한 번만 부르고 그 `Task`를 보관한다. 두 `WebViewHost`가 같은 `Task`를 기다린다.
+- `SetLoaderDllFolderPath`도 여기서 한 번만 부른다. 이 함수는 WebView2의 다른 API를 쓴 뒤에 다시 부르면 예외를 던진다(module-2의 스모크에서 두 번째 패널이 이 예외로 뜨지 않는 것을 잡았다).
 - 만들기에 실패하면 `Task`를 버려, 다음에 패널을 열 때 다시 시도한다(1단계의 `RetryIfFailed`와 맞춘다).
 - 가상 호스트 매핑, CSP, 리소스 요청 필터는 `WebViewHost`마다 설정한다(컨트롤 단위 설정이다).
 - 채팅 패널은 `ServesDocumentImages = false`다. `doc.aimdpp.example` 요청은 404로 끝낸다. 원격 이미지 차단은 미리보기와 같은 설정(`AllowRemoteImages`)을 따른다.
@@ -448,6 +450,8 @@ public interface IFolderPanel
 | 패널을 클릭하면 포커스가 오고, 에디터를 클릭하면 돌아간다 | |
 | 패널을 떼어 띄운 상태(floating)에서도 같다 | |
 
+**결과 (2026-12-11)**: 입력창을 넣었고 화면에 뜨는 것까지 확인했다. 표의 항목은 실제 키보드로 눌러야 하므로 **아직 확인하지 못했다**. 사용자 확인이 필요하다.
+
 문제가 있으면 그때 대책을 정해 이 절에 기록한다. 후보: `CoreWebView2Controller.AcceleratorKeyPressed`에서 걸러내기, 패널 폼의 `PreProcessMessage` 조정. A 단계의 입력창은 이 확인과 C 단계 준비를 위한 것이고, 보내기 버튼은 비활성이다.
 
 ---
@@ -458,7 +462,7 @@ public interface IFolderPanel
 
 **미리보기 패널**: 1단계에서 탭 바만 없어진다. AI가 꺼진 상태의 1단계 화면과 같다.
 
-**채팅 패널** (기본 위치: 오른쪽. 미리보기와 같은 쪽에 도킹되면 Notepad++가 탭으로 겹치거나 위아래로 나눈다. 배치는 사용자가 정한다)
+**채팅 패널** (기본 위치: **아래쪽**. 미리보기와 같은 오른쪽에 붙이면 Notepad++ 8.5.7이 두 패널을 탭으로 겹쳐 하나만 보인다는 것을 module-2에서 확인했다. 처음부터 둘 다 보이게 아래에 붙이고, 그 뒤의 배치는 사용자가 끌어서 정한다. 아래 그림은 오른쪽으로 옮겼을 때의 모양이다)
 
 ```
 ┌ AI 채팅 ─────────────────────────────────┐
@@ -681,7 +685,8 @@ public sealed class ModuleContext
 | 5 | `AiEnabled: true`, `WorkFolder: <없는 경로>` | `chat.rendered` | `state: "missing"` |
 | 6 | `AiEnabled: true` | 두 패널이 열린 상태의 브라우저 프로세스 | 프로필 폴더가 하나이고, 로그에 환경 생성이 한 번만 나온다 |
 
-- `SmokeProbe`는 스모크 모드에서 `AiEnabled`가 켜져 있으면 미리보기 확인 뒤에 채팅 패널을 연다.
+- `SmokeProbe`는 스모크 모드에서 `AiEnabled`가 켜져 있으면 미리보기 확인 뒤에 채팅 패널을 열고 `chat.rendered`를 15초까지 기다린다.
+- 환경 변수 `AIMDPP_SMOKE_HOLD=1`을 함께 주면 확인을 마친 뒤 Notepad++를 닫지 않는다. 화면을 직접 보거나 캡처할 때 쓴다.
 - 스모크 테스트는 **`IFolderPanel.Open`을 부르지 않는다**(설정으로 주어진 작업 폴더는 시작 시 열지 않는 규칙 그대로다). 폴더 창 연동은 수동으로 확인한다.
 - 포터블 Notepad++는 항상 `-multiInst`로 띄운다. 사용 중인 Notepad++로 명령이 넘어가지 않게 한다.
 
@@ -773,6 +778,15 @@ public sealed class ModuleContext
   - `PluginRoot.CreateServices`: 패널이 없는 모듈에 첫 패널(미리보기)을 넘긴다.
   - `PluginRoot.InitPayload`, `app.theme`, `app.config`, `app.tabChanged`: 1단계의 payload 그대로다.
   - `PanelHost.OnWebInitialized`: 로그에 `aiEnabled`, `activeTab`을 남긴다.
+
+#### module-2 결과 (2026-12-11)
+
+- 단위 테스트 159개 통과. 스모크: 기본(AI 꺼짐), AI 켬, AI 켬+다크+사용자 CSS+버전 1 설정 파일 통과.
+- AI를 켠 실행에서 환경 생성은 한 번이고, `[viewer]`와 `[chat]`이 각각 준비된다. 채팅 페이지는 `state=none`을 그린다.
+- 화면 캡처로 확인: 미리보기(오른쪽)와 채팅(아래쪽)이 동시에 보인다. 다크 테마가 두 패널에 적용된다.
+- Markdig를 빼고 AI를 켠 실행에서 Notepad++가 살아 있고 메뉴가 등록된다.
+- module-1의 임시 코드는 모두 걷어냈다. `ChatModule`의 `chat.pickWorkspace`, `chat.revealWorkspace` 처리는 "준비 중" 안내만 한다(module-3에서 구현).
+- 확인하지 못한 것: §4.5의 키 입력 표, §8.4의 시나리오(재시작 뒤 패널 복원, AI를 끈 뒤의 복원 호출), 패널 폭 200px에서의 모양.
 
 #### Recommended Session Plan
 
@@ -866,9 +880,9 @@ Core/Tasks/
 | 폴더 창 연동 방법 (§4.5의 후보 1~3) | 미검증 | module-3의 첫 작업 |
 | 실행 중인 Notepad++에 넘긴 `ws-test` 폴더가 폴더 창에 떴는지 | 사용자 확인 대기 (2026-12-11 실험) | 답을 받는 대로 §1.4에 기록 |
 | Notepad++가 폴더 창의 폴더를 재시작 뒤에 복원하는지 (폴더 창을 닫은 채 끈 경우 포함) | 미검증 | module-3 |
-| 패널 안 키 입력 (§4.5) | 미검증 | module-2의 첫 작업 |
+| 패널 안 키 입력 (§4.5) | 입력창은 준비됐다. 실제 키 입력은 사용자 확인 대기 | 사용자 확인 뒤 |
 | 브라우저 프로세스가 죽은 뒤의 복구 | 확인할 필요가 없게 구현했다(환경을 버리고 새로 만든다. §4.5). 실제로 프로세스를 죽여 보는 시험은 하지 않았다 | module-2에서 두 패널로 확인 |
-| 두 패널을 같은 쪽에 도킹했을 때 Notepad++의 기본 배치(탭으로 겹침 또는 나눔) | 미확인. 기본 위치를 다르게 줄지(채팅은 아래쪽 등) 보고 정한다 | module-2 |
+| 두 패널을 같은 쪽에 도킹했을 때 Notepad++의 기본 배치 | 확인: 탭으로 겹친다. 채팅의 기본 위치를 아래쪽으로 정했다 (§5.1) | 완료 |
 | AI를 끈 상태에서 작업 폴더 메뉴를 숨기는 것이 맞는지 | 이 문서의 결정(숨김). 작업 폴더는 채팅을 위한 것이기 때문이다. 다르게 원하면 `ChatManifest`의 명령을 별도 모듈로 옮기면 된다 | 검토 때 |
 | 1단계 브랜치 마무리와 새 브랜치의 순서 | 미정 | module-1 착수 때 |
 | 사내 외부 AI 정책, 임베딩 모델, 색인 저장 방식, 비교 화면의 위치 | 미정 (계획 §10) | C, D, E 착수 전 |
@@ -881,3 +895,4 @@ Core/Tasks/
 |---------|------|---------|--------|
 | 0.1 | 2026-12-11 | 초안. 설계안 B(모듈이 패널을 소유). A, B 단계 상세, C~E 개요 | tawool83 |
 | 0.2 | 2026-12-11 | module-1 구현 반영: 폼은 PluginRoot가 소유, 환경 무효화, 체크 표시의 적용 시점, module-1 결과 | tawool83 |
+| 0.3 | 2026-12-11 | module-2 구현 반영: 채팅 패널의 기본 위치(아래쪽), 로더 경로 설정을 한 번으로, 스모크의 채팅 확인과 hold 변수, module-2 결과 | tawool83 |

@@ -1,4 +1,5 @@
-/* 패널의 틀: 탭 바와 탭 패널의 배치. 색 변수와 글꼴은 base.css, 본문 스타일은 markdown.css에 있다. */
+/* 패널의 틀. 두 페이지(index.html, chat.html)가 함께 쓴다.
+   색 변수와 글꼴은 base.css, 본문 스타일은 markdown.css, 채팅 화면은 chat.css에 있다. */
 
 html, body {
   height: 100%;
@@ -15,39 +16,7 @@ body {
   display: none !important;
 }
 
-.tab-bar {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 2px;
-  padding: 4px 8px 0;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-}
-
-.tab {
-  padding: 4px 12px;
-  border: 1px solid transparent;
-  border-bottom: none;
-  border-radius: 4px 4px 0 0;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  cursor: pointer;
-}
-
-.tab:hover {
-  color: var(--fg);
-}
-
-.tab.active {
-  position: relative;
-  top: 1px;
-  background: var(--bg);
-  border-color: var(--border);
-  color: var(--fg);
-}
-
-.tab-panel {
+.panel-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
@@ -55,9 +24,4 @@ body {
 
 #content {
   padding: 16px 20px;
-}
-
-.placeholder {
-  padding: 16px 20px;
-  color: var(--muted);
 }

@@ -10,25 +10,16 @@
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="css/markdown.css">
   <link rel="stylesheet" href="css/print.css">
-  <!-- 테마에 맞는 쪽만 화면에 쓴다. 인쇄(PDF)는 항상 라이트다. media 값은 app.js가 바꾼다 -->
+  <!-- 테마에 맞는 쪽만 화면에 쓴다. 인쇄(PDF)는 항상 라이트다. media 값은 shell.js가 바꾼다 -->
   <link rel="stylesheet" href="vendor/highlight/github.min.css" id="hljs-light" media="all">
   <link rel="stylesheet" href="vendor/highlight/github-dark.min.css" id="hljs-dark" media="not all">
   <!-- 사용자 CSS. 기본 스타일 뒤에 적용된다 (Design Ref: §4.3 테마) -->
   <style id="custom-css"></style>
 </head>
 <body>
-  <!-- AI 기능이 꺼져 있으면 탭 바 전체를 숨긴다 (Plan FR-12) -->
-  <nav id="tab-bar" class="tab-bar no-export" hidden>
-    <button type="button" class="tab" data-tab="viewer">미리보기</button>
-    <button type="button" class="tab" data-tab="chat">채팅</button>
-  </nav>
-
-  <section id="tab-viewer" class="tab-panel">
+  <!-- 미리보기 패널의 페이지. 채팅은 chat.html이 따로 맡는다 (Design Ref: workspace-chat §2.4) -->
+  <section id="viewer" class="panel-body">
     <main id="content"></main>
-  </section>
-
-  <section id="tab-chat" class="tab-panel" hidden>
-    <p class="placeholder">채팅 기능은 준비 중입니다.</p>
   </section>
 
   <!-- highlight.js: common 묶음과 추가 언어. 전역 hljs를 만든다 (Design Ref: §2.3) -->

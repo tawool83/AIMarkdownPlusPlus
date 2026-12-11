@@ -23,10 +23,14 @@ namespace AIMarkdownPlusPlus
         private const int SettleMs = 1500;
         private const int ScrollSettleMs = 700;
         private const int TargetLine = 120;
+        private const int ChatTimeoutMs = 15000;
+
+        /// <summary>이 환경 변수가 1이면 확인을 마친 뒤 Notepad++를 닫지 않는다. 화면을 직접 볼 때 쓴다.</summary>
+        private const string HoldVariable = "AIMDPP_SMOKE_HOLD";
 
         // 맨 위에 걸친 블록의 줄 번호와 그 다음 블록의 줄 번호를 구한다. 페이지의 모듈 변수에 기대지 않는다.
         private const string Script = @"(function () {
-  var scroller = document.getElementById('tab-viewer');
+  var scroller = document.getElementById('viewer');
   var content = document.getElementById('content');
   var blocks = content.querySelectorAll('[data-line]');
   var origin = scroller.getBoundingClientRect().top;
@@ -41,7 +45,7 @@ namespace AIMarkdownPlusPlus
     theme: document.documentElement.dataset.theme,
     background: getComputedStyle(document.body).backgroundColor,
     letterSpacing: getComputedStyle(content).letterSpacing,
-    viewerHidden: scroller.hidden,
+    tabBar: document.getElementById('tab-bar') !== null,
     scrollTop: Math.round(scroller.scrollTop),
     line: line,
     next: next
@@ -56,13 +60,17 @@ namespace AIMarkdownPlusPlus
         private readonly ViewerModule _viewer;
         private readonly ISettingsStore _settings;
         private readonly string _outputDirectory;
+        private readonly Action _openChat;
         private IUiTimer _timer;
         private string _renderProblem;
+        private string _viewerProblem;
+        private bool _waitingForChat;
 
         public SmokeProbe(
             IUiDispatcher ui, IEditorGateway editor, IWebPage page, ViewerModule viewer,
-            ISettingsStore settings, string outputDirectory)
+            ISettingsStore settings, string outputDirectory, Action openChat)
         {
+            _openChat = openChat;
             _ui = ui;
             _editor = editor;
             _page = page;
@@ -116,7 +124,7 @@ namespace AIMarkdownPlusPlus
                 int viewerLine = (int)state["line"];
                 int nextLine = (int)state["next"];
                 int scrollTop = (int)state["scrollTop"];
-                bool viewerHidden = (bool)state["viewerHidden"];
+                bool tabBar = (bool)state["tabBar"];
 
                 Logger.Info("Smoke probe: theme=" + (string)state["theme"] +
                             ", background=" + (string)state["background"] +
@@ -126,16 +134,29 @@ namespace AIMarkdownPlusPlus
                             ", viewerLine=" + viewerLine +
                             ", nextLine=" + nextLine +
                             ", scrollTop=" + scrollTop +
-                            ", viewerHidden=" + viewerHidden);
+                            ", tabBar=" + tabBar);
 
-                // 채팅 탭을 보고 있으면 미리보기의 위치를 잴 수 없다. 그때는 스크롤 확인을 건너뛴다.
-                string scrollProblem = viewerHidden
-                    ? null
-                    : ScrollProblem(sync, editorLine, viewerLine, nextLine, scrollTop);
+                string tabProblem = tabBar ? "the viewer page still has a tab bar" : null;
+                string scrollProblem = ScrollProblem(sync, editorLine, viewerLine, nextLine, scrollTop);
                 string exportProblem = await ExportAsync();
                 ToggleAi();
 
-                Finish(_renderProblem ?? scrollProblem ?? exportProblem);
+                _viewerProblem = _renderProblem ?? tabProblem ?? scrollProblem ?? exportProblem;
+                if (_viewerProblem != null || !_settings.Current.AiEnabled)
+                {
+                    Finish(_viewerProblem);
+                    return;
+                }
+
+                // AI가 켜져 있으면 채팅 패널도 열어 본다. Design Ref: workspace-chat §8.3
+                _waitingForChat = true;
+                _timer.Start(ChatTimeoutMs, () =>
+                {
+                    if (!_waitingForChat) return;
+                    _waitingForChat = false;
+                    Finish("the chat panel did not render");
+                });
+                _openChat();
             }
             catch (Exception ex)
             {
@@ -179,8 +200,18 @@ namespace AIMarkdownPlusPlus
             return null;
         }
 
+        /// <summary>채팅 패널이 작업 폴더 상태를 그렸다.</summary>
+        public void OnChatRendered(JObject payload)
+        {
+            if (!_waitingForChat) return;
+
+            _waitingForChat = false;
+            _timer.Stop();
+            Finish(null);
+        }
+
         /// <summary>
-        /// AI 설정을 뒤집었다가 되돌린다. "채팅 열기" 메뉴 항목이 빠지고 다시 들어가는 것이 로그에 남는다.
+        /// AI 설정을 뒤집었다가 되돌린다. AI 모듈의 메뉴 항목이 빠지고 다시 들어가는 것이 로그에 남는다.
         /// </summary>
         private void ToggleAi()
         {
@@ -191,6 +222,7 @@ namespace AIMarkdownPlusPlus
         private static void Finish(string problem)
         {
             Logger.Info(problem == null ? "SMOKE PASS" : "SMOKE FAIL: " + problem);
+            if (Environment.GetEnvironmentVariable(HoldVariable) == "1") return;
             NppSession.RequestClose();
         }
 

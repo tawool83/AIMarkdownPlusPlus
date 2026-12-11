@@ -152,7 +152,8 @@ namespace AIMarkdownPlusPlus.Viewer
 
         public void OnWebReady()
         {
-            // 새로 로드된 페이지는 이전 본문을 모른다.
+            // 새로 로드된 페이지는 이전 본문도 사용자 CSS도 모른다.
+            PostConfig(_context.Settings.Current);
             if (_panelVisible) RenderNow(true);
         }
 
@@ -161,6 +162,7 @@ namespace AIMarkdownPlusPlus.Viewer
             // 확장자 필터가 바뀌었을 수 있다. 본문은 같은 문서면 보던 위치를 지키므로,
             // 스크롤 동기화가 방금 켜진 경우를 위해 현재 위치를 따로 보낸다.
             _context.Menu.SetChecked(ViewerManifest.SyncScroll, settings.SyncScroll);
+            if (_context.Web.IsReady) PostConfig(settings);
             if (!_panelVisible) return;
 
             RenderNow(true);
@@ -170,6 +172,12 @@ namespace AIMarkdownPlusPlus.Viewer
         public void Shutdown()
         {
             if (_scheduler != null) _scheduler.Dispose();
+        }
+
+        /// <summary>사용자 CSS는 미리보기에만 적용한다. Design Ref: workspace-chat §4.3</summary>
+        private void PostConfig(PluginSettings settings)
+        {
+            _context.Web.Post("viewer.config", new { customCss = settings.CustomCss });
         }
 
         // ── 내보내기 (메뉴 명령) ─────────────────────────────────────────────

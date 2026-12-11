@@ -30,7 +30,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Equal(ThemeMode.FollowNpp, store.Current.Theme);
             Assert.True(store.Current.SyncScroll);
             Assert.False(store.Current.AiEnabled);
-            Assert.Equal(PluginSettings.ViewerTab, store.Current.ActiveTab);
+            Assert.Equal(PluginSettings.CurrentSchemaVersion, store.Current.SchemaVersion);
             Assert.Equal(new[] { 5, 5, 5, 5 }, store.Current.PdfMarginsMm);
             Assert.False(File.Exists(SettingsPath));
         }
@@ -46,7 +46,6 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
                 settings.FileExtensions = "md,markdown";
                 settings.PdfMarginsMm = new[] { 10, 20, 30, 40 };
                 settings.AiEnabled = true;
-                settings.ActiveTab = PluginSettings.ChatTab;
             });
 
             PluginSettings reloaded = new JsonSettingsStore(_directory).Current;
@@ -56,7 +55,6 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Equal("md,markdown", reloaded.FileExtensions);
             Assert.Equal(new[] { 10, 20, 30, 40 }, reloaded.PdfMarginsMm);
             Assert.True(reloaded.AiEnabled);
-            Assert.Equal(PluginSettings.ChatTab, reloaded.ActiveTab);
             Assert.False(File.Exists(SettingsPath + ".tmp"));
         }
 
@@ -102,14 +100,32 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         }
 
         [Fact]
+        public void A_version_1_file_with_the_removed_tab_setting_is_read_and_upgraded()
+        {
+            // Design Ref: workspace-chat §3.3 — ActiveTab은 없어졌다. 이관 코드 없이 읽을 때 버려진다.
+            File.WriteAllText(SettingsPath,
+                "{ \"SchemaVersion\": 1, \"ActiveTab\": \"chat\", \"AiEnabled\": true, \"CustomCss\": \"h1{}\" }");
+
+            var store = new JsonSettingsStore(_directory);
+            Assert.True(store.Current.AiEnabled);
+            Assert.Equal("h1{}", store.Current.CustomCss);
+
+            store.Update(settings => settings.SyncScroll = false);
+
+            string saved = File.ReadAllText(SettingsPath);
+            Assert.DoesNotContain("ActiveTab", saved);
+            Assert.Equal(PluginSettings.CurrentSchemaVersion, new JsonSettingsStore(_directory).Current.SchemaVersion);
+            Assert.True(new JsonSettingsStore(_directory).Current.AiEnabled);
+        }
+
+        [Fact]
         public void Unusable_values_are_normalized()
         {
             File.WriteAllText(SettingsPath,
-                "{ \"ActiveTab\": \"nope\", \"PdfMarginsMm\": [1, 2], \"CustomCss\": null, \"Theme\": 99 }");
+                "{ \"PdfMarginsMm\": [1, 2], \"CustomCss\": null, \"Theme\": 99 }");
 
             PluginSettings settings = new JsonSettingsStore(_directory).Current;
 
-            Assert.Equal(PluginSettings.ViewerTab, settings.ActiveTab);
             Assert.Equal(new[] { 5, 5, 5, 5 }, settings.PdfMarginsMm);
             Assert.Equal("", settings.CustomCss);
             Assert.Equal(ThemeMode.FollowNpp, settings.Theme);

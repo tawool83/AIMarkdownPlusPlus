@@ -23,6 +23,9 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
     /// <summary>패널마다 다른 WebView2 호스트의 설정. Design Ref: workspace-chat §4.5 공유 환경</summary>
     internal sealed class WebViewHostOptions
     {
+        /// <summary>로그에 붙일 패널 이름. "viewer", "chat".</summary>
+        public string Name { get; set; } = "";
+
         /// <summary>assets 폴더 안의 페이지. "index.html".</summary>
         public string Page { get; set; } = "index.html";
 
@@ -57,6 +60,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
         private readonly Control _parent;
         private readonly WebEnvironment _shared;
         private readonly string _pageUrl;
+        private readonly string _tag;
         private readonly bool _servesDocumentImages;
         private readonly Func<bool> _devToolsEnabled;
         private readonly Func<string> _documentDirectory;
@@ -72,6 +76,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
             _parent = parent;
             _shared = environment ?? throw new ArgumentNullException(nameof(environment));
             _pageUrl = AppOrigin + "/" + options.Page;
+            _tag = "[" + options.Name + "] ";
             _servesDocumentImages = options.ServesDocumentImages;
             _devToolsEnabled = options.DevToolsEnabled ?? (() => false);
             _documentDirectory = options.DocumentDirectory ?? (() => null);
@@ -111,7 +116,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
 
             try
             {
-                CoreWebView2Environment.SetLoaderDllFolderPath(PluginInfo.PluginDirectory);
+                _shared.PrepareLoader();
 
                 string runtimeVersion;
                 try
@@ -123,7 +128,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                     State = WebViewState.RuntimeMissing;
                     Logger.Warn("WebView2 runtime not found");
                     ShowNotice(
-                        "WebView2 런타임이 설치되어 있지 않아 미리보기를 표시할 수 없습니다.",
+                        "WebView2 런타임이 설치되어 있지 않아 이 패널을 표시할 수 없습니다.",
                         "런타임 내려받기 페이지 열기", RuntimeDownloadUrl);
                     return;
                 }
@@ -164,15 +169,15 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                 State = WebViewState.Ready;
                 core.Navigate(_pageUrl);
 
-                Logger.Info("WebView2 ready, runtime " + runtimeVersion +
+                Logger.Info(_tag + "WebView2 ready, runtime " + runtimeVersion +
                             ", thread " + Thread.CurrentThread.ManagedThreadId);
             }
             catch (Exception ex)
             {
                 State = WebViewState.Failed;
-                Logger.Error("WebView2 initialization failed", ex);
+                Logger.Error(_tag + "WebView2 initialization failed", ex);
                 ShowNotice(
-                    "미리보기를 초기화하지 못했습니다. 자세한 내용은 로그 파일을 확인하세요.\r\n" + Logger.FilePath,
+                    "패널을 초기화하지 못했습니다. 자세한 내용은 로그 파일을 확인하세요.\r\n" + Logger.FilePath,
                     null, null);
             }
         }
@@ -380,7 +385,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
             SafeCall.Run("WebViewHost.OnProcessFailed", () =>
             {
                 _consecutiveFailures++;
-                Logger.Error("WebView2 process failed: " + e.ProcessFailedKind +
+                Logger.Error(_tag + "WebView2 process failed: " + e.ProcessFailedKind +
                              " (" + _consecutiveFailures + "/" + MaxConsecutiveFailures + ")");
 
                 if (_consecutiveFailures >= MaxConsecutiveFailures)
@@ -388,7 +393,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
                     State = WebViewState.Failed;
                     DisposeControl();
                     ShowNotice(
-                        "미리보기 프로세스가 반복해서 종료되어 중단했습니다. 패널을 닫았다가 다시 열어 주세요.\r\n" +
+                        "패널의 WebView2 프로세스가 반복해서 종료되어 중단했습니다. 패널을 닫았다가 다시 열어 주세요.\r\n" +
                         Logger.FilePath, null, null);
                     return;
                 }
