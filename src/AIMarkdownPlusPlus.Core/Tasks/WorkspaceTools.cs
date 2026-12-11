@@ -77,6 +77,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
         public const int MaxProposalFiles = 20;
         public const int MaxEditsPerFile = 50;
 
+        /// <summary>새 파일 하나의 글자 수 상한.</summary>
+        public const int MaxNewFileChars = 500000;
+
         public const int MaxListed = 500;
         public const int MaxMatches = 100;
         public const int MaxMatchLine = 200;
@@ -167,8 +170,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                 "파일을 고치는 변경안을 사용자에게 보인다. 파일은 바로 바뀌지 않고, 사용자가 비교 화면을 보고 파일마다 적용하거나 거절한다. " +
                 "편집은 찾아 바꾸기다: find는 파일에 정확히 한 번 있는 글(read_file 결과에서 줄 번호 접두사를 뺀 그대로, 공백 포함), " +
                 "replace는 그 자리에 넣을 글. 앞의 편집을 적용한 뒤의 글에서 다음 편집을 찾는다. " +
-                "find는 바꿀 곳을 하나로 정할 만큼만 짧게. 한 파일은 한 항목에 모은다. 파일 최대 " + MaxProposalFiles +
-                "개, 파일마다 편집 최대 " + MaxEditsPerFile + "개. 새 파일 만들기와 지우기는 아직 못 한다.",
+                "find는 바꿀 곳을 하나로 정할 만큼만 짧게. 한 파일은 한 항목에 모은다. " +
+                "새 파일은 new_files에 경로와 전체 내용으로 넣는다(없는 폴더는 만든다. 이미 있는 파일은 안 된다). " +
+                "files와 new_files를 합쳐 최대 " + MaxProposalFiles + "개, 파일마다 편집 최대 " + MaxEditsPerFile + "개. 파일 지우기는 못 한다.",
                 Schema(
                     new JObject
                     {
@@ -196,8 +200,20 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                                 },
                                 "path", "edits"),
                         },
+                        ["new_files"] = new JObject
+                        {
+                            ["type"] = "array",
+                            ["description"] = "새로 만들 파일들. 없으면 빈 배열",
+                            ["items"] = Schema(
+                                new JObject
+                                {
+                                    ["path"] = Prop("string", "작업 폴더 기준 상대 경로. 읽을 수 있는 확장자여야 한다"),
+                                    ["content"] = Prop("string", "파일의 전체 내용"),
+                                },
+                                "path", "content"),
+                        },
                     },
-                    "summary", "files")),
+                    "summary", "files", "new_files")),
         };
 
         /// <summary>도구를 돌린다. 모르는 도구, 잘못된 입력, 폴더 밖 경로는 오류 결과다.</summary>
@@ -411,11 +427,12 @@ namespace AIMarkdownPlusPlus.Core.Tasks
         private ToolOutcome RunPropose(JObject input, CancellationToken cancellation)
         {
             string summary = ((string)input["summary"] ?? "").Trim();
-            var files = input["files"] as JArray;
-            if (files == null || files.Count == 0) return Error(ProposeChanges, "files가 비어 있습니다. 고칠 파일과 편집을 넣으세요.");
-            if (files.Count > MaxProposalFiles)
+            var files = input["files"] as JArray ?? new JArray();
+            var newFiles = input["new_files"] as JArray ?? new JArray();
+            if (files.Count + newFiles.Count == 0) return Error(ProposeChanges, "files와 new_files가 비어 있습니다. 고칠 파일이나 만들 파일을 넣으세요.");
+            if (files.Count + newFiles.Count > MaxProposalFiles)
             {
-                return Error(ProposeChanges, "파일이 " + files.Count + "개입니다. 한 변경안에 " + MaxProposalFiles + "개까지입니다. 나눠서 제안하세요.");
+                return Error(ProposeChanges, "파일이 " + (files.Count + newFiles.Count) + "개입니다. 한 변경안에 " + MaxProposalFiles + "개까지입니다. 나눠서 제안하세요.");
             }
 
             var problems = new List<string>();
@@ -476,6 +493,35 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                 changes.Add(new FileChange(relative, TextFiles.Hash(bytes), edits, diff.Added, diff.Removed, diff.Text));
             }
 
+            foreach (JObject file in newFiles.OfType<JObject>())
+            {
+                cancellation.ThrowIfCancellationRequested();
+                string path = ((string)file["path"] ?? "").Trim();
+                string full;
+                string problem;
+                if (!TryNewFile(path, out full, out problem))
+                {
+                    problems.Add(problem);
+                    continue;
+                }
+                string relative = _workspace.ToRelative(full);
+                if (!seen.Add(relative))
+                {
+                    problems.Add(relative + ": 같은 파일이 두 번 나온다.");
+                    continue;
+                }
+                string body = NewFileText((string)file["content"]);
+                if (body.Length > MaxNewFileChars)
+                {
+                    problems.Add(relative + ": 내용이 너무 길다(" + MaxNewFileChars.ToString("N0") + "자까지).");
+                    continue;
+                }
+
+                LineDiff.Result diff = LineDiff.Unified(relative, "", body);
+                string text = "--- /dev/null" + diff.Text.Substring(diff.Text.IndexOf('\n'));
+                changes.Add(FileChange.ForNewFile(relative, body, diff.Added, text));
+            }
+
             if (problems.Count > 0)
             {
                 return Error(ProposeChanges,
@@ -505,6 +551,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
         {
             full = null;
             string problem;
+            // 원본을 남기지 못하면 쓰지 않는다. Design Ref: workspace-chat §15.7
+            if (backups == null) return Fail(change, "백업 폴더를 쓸 수 없어 적용하지 않았습니다.", out full);
+            if (change.Created) return CreateFile(change, out full);
             if (!TryDocument(change.Path, out full, out problem, quiet: false))
             {
                 return Fail(change, "파일을 찾지 못했습니다. 옮겼거나 지웠을 수 있습니다.", out full);
@@ -527,8 +576,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                 byte[] output = TextFiles.Encode(after, decoded.Encoding);
                 if (output == null) return Fail(change, "파일의 인코딩(ANSI)으로 쓸 수 없는 글자가 있습니다.", out full);
 
-                change.BackupFile = backups?.Save(proposalId, fileIndex, change.Path, bytes);
+                change.BackupFile = backups.Save(proposalId, fileIndex, change.Path, bytes);
                 WriteReplacing(full, output);
+                change.AppliedHash = TextFiles.Hash(output);
             }
             catch (UnauthorizedAccessException)
             {
@@ -542,6 +592,141 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             change.State = ChangeState.Applied;
             change.Message = "적용함";
             return true;
+        }
+
+        /// <summary>새 파일을 만든다(UTF-8, BOM 없음). 그새 같은 이름의 파일이 생겼으면 만들지 않는다.</summary>
+        private bool CreateFile(FileChange change, out string full)
+        {
+            string problem;
+            if (!TryNewFile(change.Path, out full, out problem))
+            {
+                return Fail(change, File.Exists(full ?? "") || problem.Contains("이미 있")
+                    ? "같은 이름의 파일이 이미 있어 만들지 않았습니다."
+                    : "만들 수 없는 경로입니다.", out full);
+            }
+
+            byte[] bytes = TextFiles.Encode(change.Content, TextEncodingKind.Utf8);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(full));
+                using (var stream = new FileStream(full, FileMode.CreateNew, FileAccess.Write))
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                }
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return Fail(change, "그 폴더에 파일을 만들 수 없습니다(권한이 없음).", out full);
+            }
+            catch (IOException)
+            {
+                return Fail(change, "같은 이름의 파일이 이미 있거나 만들지 못했습니다.", out full);
+            }
+
+            change.AppliedHash = TextFiles.Hash(bytes);
+            change.State = ChangeState.Applied;
+            change.Message = "만듦";
+            return true;
+        }
+
+        /// <summary>
+        /// 적용한 파일 하나를 적용 전으로 되돌린다. 원본 사본을 다시 쓰고, 새로 만든 파일은 지운다.
+        /// 적용한 뒤에 파일이 바뀌었으면 되돌리지 않는다(그 수정을 덮지 않는다). 에디터에 열린 파일인지는 부르는 쪽이 먼저 본다.
+        /// 성공하면 Reverted, 못 하면 Applied 그대로 두고 Message에 까닭. Design Ref: workspace-chat §15.7
+        /// </summary>
+        public bool RevertChange(FileChange change, BackupStore backups, out string full, out string problem)
+        {
+            full = null;
+            problem = null;
+            if (change.State != ChangeState.Applied) return false;
+
+            string resolved;
+            if (!_workspace.TryResolve(change.Path, out resolved) || !File.Exists(resolved))
+            {
+                problem = "파일이 없어 되돌리지 않았습니다(옮겼거나 지웠을 수 있습니다).";
+                return KeepApplied(change, problem);
+            }
+
+            try
+            {
+                byte[] now = File.ReadAllBytes(resolved);
+                if (!string.Equals(TextFiles.Hash(now), change.AppliedHash, StringComparison.Ordinal))
+                {
+                    problem = "적용한 뒤에 파일이 바뀌어 되돌리지 않았습니다.";
+                    return KeepApplied(change, problem);
+                }
+
+                if (change.Created)
+                {
+                    File.Delete(resolved);
+                }
+                else
+                {
+                    byte[] original = backups?.Read(change.BackupFile);
+                    if (original == null)
+                    {
+                        problem = "원본 사본이 없어 되돌리지 않았습니다(보관 기간 " + BackupStore.KeepFor.Days + "일이 지났을 수 있습니다).";
+                        return KeepApplied(change, problem);
+                    }
+                    WriteReplacing(resolved, original);
+                }
+            }
+            catch (UnauthorizedAccessException)
+            {
+                problem = "파일에 쓸 수 없어 되돌리지 않았습니다(읽기 전용이거나 권한이 없음).";
+                return KeepApplied(change, problem);
+            }
+            catch (IOException ex)
+            {
+                problem = "파일에 쓰지 못해 되돌리지 않았습니다(" + ex.GetType().Name + ").";
+                return KeepApplied(change, problem);
+            }
+
+            full = resolved;
+            change.State = ChangeState.Reverted;
+            change.Message = change.Created ? "되돌림(지움)" : "되돌림";
+            return true;
+        }
+
+        private static bool KeepApplied(FileChange change, string problem)
+        {
+            change.Message = "적용함 · " + problem;
+            return false;
+        }
+
+        /// <summary>새로 만들 파일의 경로. 폴더 안, 점 폴더 아님, 읽을 확장자, 아직 없음.</summary>
+        private bool TryNewFile(string path, out string full, out string problem)
+        {
+            full = null;
+            problem = null;
+            string trimmed = (path ?? "").Trim();
+            string resolved;
+            if (trimmed.Length == 0 || !_workspace.TryResolve(trimmed, out resolved) || IsExcluded(resolved) ||
+                string.Equals(resolved, _workspace.Root, StringComparison.OrdinalIgnoreCase))
+            {
+                problem = "작업 폴더 밖이거나 만들 수 없는 경로다: " + trimmed + ". 작업 폴더 기준 상대 경로를 쓰라.";
+                return false;
+            }
+            full = resolved;
+            if (!_types.Includes(resolved))
+            {
+                problem = trimmed + ": 이 확장자의 파일만 만들 수 있다(" + _types.Describe + ").";
+                return false;
+            }
+            if (File.Exists(resolved) || Directory.Exists(resolved))
+            {
+                problem = trimmed + ": 이미 있다. 있는 파일은 files의 편집으로 고쳐라.";
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>새 파일의 글. 줄바꿈을 CRLF로 맞추고 마지막 줄바꿈을 하나 둔다.</summary>
+        private static string NewFileText(string content)
+        {
+            string text = (content ?? "").Replace("\r\n", "\n").Replace('\r', '\n');
+            if (text.Length > 0 && !text.EndsWith("\n", StringComparison.Ordinal)) text += "\n";
+            return text.Replace("\n", "\r\n");
         }
 
         private static bool Fail(FileChange change, string message, out string full)

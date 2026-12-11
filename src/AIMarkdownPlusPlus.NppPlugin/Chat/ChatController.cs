@@ -14,6 +14,7 @@ using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using AIMarkdownPlusPlus.Infrastructure.Markdown;
 using AIMarkdownPlusPlus.Infrastructure.Modules;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
+using Newtonsoft.Json.Linq;
 
 namespace AIMarkdownPlusPlus.Chat
 {
@@ -300,6 +301,15 @@ namespace AIMarkdownPlusPlus.Chat
             }
         }
 
+        /// <summary>도구 호출 상한에 닿아 멈춘 마지막 답을 이어 간다(상한은 새로 센다). Design Ref: workspace-chat §15.7</summary>
+        public void ContinueTools()
+        {
+            ChatMessage last = _session.Last;
+            if (_run != null || last == null || last.Role != ChatRole.Assistant || !last.ToolLimitReached) return;
+
+            Send(ChatText.ContinueToolsPrompt);
+        }
+
         /// <summary>길이 한도에서 끊긴 마지막 답을 이어 받는다. Design Ref: workspace-chat §14.9</summary>
         public void Continue()
         {
@@ -379,7 +389,7 @@ namespace AIMarkdownPlusPlus.Chat
             ToolCallRecord call = answer?.ToolCalls.ElementAtOrDefault(callIndex);
             ChangeProposal proposal = call?.Proposal;
             if (proposal == null || fileIndex < -1 || fileIndex >= proposal.Files.Count ||
-                (action != "apply" && action != "reject" && action != "diff"))
+                (action != "apply" && action != "reject" && action != "diff" && action != "revert"))
             {
                 Logger.Info("Chat: ignored a proposal action that does not match a proposal");
                 return;
@@ -395,10 +405,25 @@ namespace AIMarkdownPlusPlus.Chat
                 return;
             }
 
+            if (action == "revert")
+            {
+                int applied = targets.Count(i => proposal.Files[i].State == ChangeState.Applied);
+                if (applied == 0) return;
+                if (!_context.Dialogs.Confirm("변경안 " + proposal.Id + "로 바꾼 파일 " + applied + "개를 적용 전으로 되돌릴까요?\r\n" +
+                                              "새로 만든 파일은 지웁니다. 적용한 뒤에 고친 파일은 건드리지 않습니다."))
+                {
+                    return;
+                }
+                foreach (int index in targets.Where(i => proposal.Files[i].State == ChangeState.Applied)) RevertFile(proposal.Files[index]);
+                FinishProposalAction(answer, call, callIndex, proposal, action, targets.Length);
+                return;
+            }
+
             foreach (int index in targets)
             {
                 FileChange file = proposal.Files[index];
                 if (file.State == ChangeState.Applied || file.State == ChangeState.Rejected) continue;
+                if (action == "reject" && file.State == ChangeState.Reverted) continue;
                 file.Reported = false;
                 if (action == "reject")
                 {
@@ -409,12 +434,58 @@ namespace AIMarkdownPlusPlus.Chat
                 ApplyFile(proposal, index, file);
             }
 
-            Logger.Info("Chat proposal: action=" + action + ", files=" + targets.Length +
+            FinishProposalAction(answer, call, callIndex, proposal, action, targets.Length);
+        }
+
+        private void FinishProposalAction(ChatMessage answer, ToolCallRecord call, int callIndex, ChangeProposal proposal, string action, int files)
+        {
+            Logger.Info("Chat proposal: action=" + action + ", files=" + files +
                         ", applied=" + proposal.Files.Count(file => file.State == ChangeState.Applied) +
                         ", rejected=" + proposal.Files.Count(file => file.State == ChangeState.Rejected) +
-                        ", failed=" + proposal.Files.Count(file => file.State == ChangeState.Failed));
+                        ", failed=" + proposal.Files.Count(file => file.State == ChangeState.Failed) +
+                        ", reverted=" + proposal.Files.Count(file => file.State == ChangeState.Reverted));
             Persist();
             if (_context.Web.IsReady) _context.Web.Post("chat.tool", DescribeTool(answer.Id, call, callIndex));
+        }
+
+        /// <summary>적용한 파일 하나를 되돌린다. 에디터에 저장하지 않은 수정이 있거나, 새로 만든 파일이 열려 있으면 하지 않는다.</summary>
+        private void RevertFile(FileChange file)
+        {
+            string full;
+            if (_workspace == null || !_workspace.Exists() || !_workspace.TryResolve(file.Path, out full))
+            {
+                file.Message = "적용함 · 작업 폴더를 찾지 못해 되돌리지 않았습니다.";
+                return;
+            }
+
+            EditorFileState editor = _context.Host.GetEditorFileState(full);
+            if (editor == EditorFileState.Modified)
+            {
+                file.Message = "적용함 · Notepad++에 저장하지 않은 수정이 있어 되돌리지 않았습니다.";
+                return;
+            }
+            if (file.Created && editor != EditorFileState.NotOpen)
+            {
+                file.Message = "적용함 · Notepad++에서 이 파일을 닫은 뒤 되돌려 주세요.";
+                return;
+            }
+
+            BackupStore backups = string.IsNullOrEmpty(_context.Host.ConfigDirectory) ? null : BackupStore.InConfig(_context.Host.ConfigDirectory);
+            string written, problem;
+            if (!Tools().RevertChange(file, backups, out written, out problem)) return;
+
+            file.Reported = false;
+            if (editor == EditorFileState.Clean)
+            {
+                bool reloaded = _context.Host.ReloadFile(written);
+                Logger.Info("Chat proposal: reloaded an open file=" + reloaded);
+            }
+        }
+
+        private WorkspaceTools Tools()
+        {
+            PluginSettings settings = _context.Settings.Current;
+            return new WorkspaceTools(_workspace, ToolFileTypes.Parse(settings.ToolFileExtensions), settings.ToolReadLines);
         }
 
         /// <summary>마지막 답의 변경안 모두에 [모두 적용]이나 [비교]를 누른다. 변경안 수를 돌려준다. smoke test가 쓴다.</summary>
@@ -452,11 +523,9 @@ namespace AIMarkdownPlusPlus.Chat
                 return;
             }
 
-            PluginSettings settings = _context.Settings.Current;
-            var tools = new WorkspaceTools(_workspace, ToolFileTypes.Parse(settings.ToolFileExtensions), settings.ToolReadLines);
             BackupStore backups = string.IsNullOrEmpty(_context.Host.ConfigDirectory) ? null : BackupStore.InConfig(_context.Host.ConfigDirectory);
             string written;
-            if (tools.ApplyChange(proposal.Id, index, file, backups, out written) && editor == EditorFileState.Clean)
+            if (Tools().ApplyChange(proposal.Id, index, file, backups, out written) && editor == EditorFileState.Clean)
             {
                 bool reloaded = _context.Host.ReloadFile(written);
                 Logger.Info("Chat proposal: reloaded an open file=" + reloaded);
@@ -475,8 +544,9 @@ namespace AIMarkdownPlusPlus.Chat
                 {
                     foreach (FileChange file in proposal.Files.Where(item => item.State != ChangeState.Pending && !item.Reported))
                     {
-                        string result = file.State == ChangeState.Applied ? "적용함"
+                        string result = file.State == ChangeState.Applied ? (file.Created ? "새 파일을 만듦" : "적용함")
                             : file.State == ChangeState.Rejected ? "거절함"
+                            : file.State == ChangeState.Reverted ? (file.Created ? "만들었다가 되돌림(파일을 지움)" : "적용했다가 되돌림(적용 전 내용으로 돌아감)")
                             : "적용하지 못함: " + file.Message;
                         lines.Add("- " + proposal.Id + " " + file.Path + ": " + result);
                         file.Reported = true;
@@ -667,7 +737,25 @@ namespace AIMarkdownPlusPlus.Chat
 
                 if (warned)
                 {
+                    // 상한을 알린 뒤에도 부르면 멈춘다. 부른 것에는 결과를 붙여 둬야 다음 질문의 이력이 맞는다.
                     run.LimitReached = true;
+                    var stopped = new ToolStep { Text = result.Text ?? "", Raw = result.Raw };
+                    foreach (ToolCall call in result.ToolCalls)
+                    {
+                        stopped.Calls.Add(new ToolCallRecord
+                        {
+                            Id = call.Id,
+                            Name = call.Name,
+                            Input = call.Input,
+                            Result = "도구 호출 상한에 닿아 실행하지 않았다. 사용자가 [계속]을 누르면 이어서 할 수 있다.",
+                            IsError = true,
+                            Summary = "상한에 닿아 실행하지 않음",
+                        });
+                    }
+                    run.AddStep(stopped);
+                    result.Stop = StopKind.Completed;
+                    result.Text = "";
+                    result.Raw = new JArray(new JObject { ["type"] = "text", ["text"] = "(도구 호출 상한에 닿아 여기서 멈췄다.)" });
                     return result;
                 }
 
@@ -805,11 +893,8 @@ namespace AIMarkdownPlusPlus.Chat
                 answer.State = result.Stop == StopKind.MaxTokens ? ChatMessageState.MaxTokens
                     : result.Stop == StopKind.Refused ? ChatMessageState.Refused
                     : ChatMessageState.Completed;
-                if (run.LimitReached)
-                {
-                    answer.State = ChatMessageState.Error;
-                    answer.Error = ChatText.ToolLimitReached(MaxToolCalls);
-                }
+                // 상한에 닿아도 받은 데까지는 끝난 답이다. [계속]으로 이어 간다. Design Ref: workspace-chat §15.7
+                answer.ToolLimitReached = run.LimitReached;
                 if (answer.Steps.Count > 0)
                 {
                     Logger.Info("Chat tools: steps=" + answer.Steps.Count + ", calls=" + answer.ToolCalls.Count() +
@@ -865,6 +950,7 @@ namespace AIMarkdownPlusPlus.Chat
                     html = answer.Html,
                     state = answer.StateName,
                     error = answer.Error,
+                    toolLimit = answer.ToolLimitReached ? ChatText.ToolLimitReached(MaxToolCalls) : null,
                     codeBlocks = answer.CodeBlocks.Count,
                 });
             }
@@ -1011,6 +1097,7 @@ namespace AIMarkdownPlusPlus.Chat
                     return new
                     {
                         path = file.Path,
+                        created = file.Created,
                         added = file.Added,
                         removed = file.Removed,
                         state = file.State.ToString().ToLowerInvariant(),
@@ -1050,6 +1137,7 @@ namespace AIMarkdownPlusPlus.Chat
                 html,
                 state = message.StateName,
                 error = message.Error,
+                toolLimit = message.ToolLimitReached ? ChatText.ToolLimitReached(MaxToolCalls) : null,
                 codeBlocks = message.CodeBlocks.Count,
                 tools = message.ToolCalls.Select((call, index) => DescribeTool(message.Id, call, index)).ToArray(),
             };

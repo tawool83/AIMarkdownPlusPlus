@@ -39,7 +39,8 @@ namespace AIMarkdownPlusPlus
         private const string CommandVariable = "AIMDPP_SMOKE_COMMAND";
 
         // 사람이 실제 공급자로 확인할 때만 쓴다. 자동 스모크 테스트는 주지 않는다. Design Ref: workspace-chat §15.6
-        // QUESTION: 보낼 질문(없으면 "ping"과 현재 문서). APPLY=apply|diff: 답의 변경안을 모두 적용하거나 비교 탭을 연다.
+        // QUESTION: 보낼 질문(없으면 "ping"과 현재 문서). APPLY=apply|diff|revert: 답의 변경안을 모두 적용하거나 비교 탭을 열거나,
+        // 적용한 뒤 되돌린다(revert는 확인 창이 뜬다. 사람이나 스크립트가 눌러야 한다).
         // ANSWER_SECONDS: 답을 기다릴 시간.
         private const string QuestionVariable = "AIMDPP_SMOKE_QUESTION";
         private const string ApplyVariable = "AIMDPP_SMOKE_APPLY";
@@ -82,6 +83,7 @@ namespace AIMarkdownPlusPlus
         private readonly Func<string, int> _actOnProposals;
         private bool _asked;
         private bool _applied;
+        private bool _reverted;
         private IUiTimer _timer;
         private string _renderProblem;
         private string _viewerProblem;
@@ -291,13 +293,21 @@ namespace AIMarkdownPlusPlus
 
             // 변경안을 적용해 볼 때는 한 번 누르고, 다시 그린 뒤의 보고를 기다린다.
             string action = Environment.GetEnvironmentVariable(ApplyVariable);
-            if ((action == "apply" || action == "diff") && !_applied && _actOnProposals != null &&
+            if ((action == "apply" || action == "diff" || action == "revert") && !_applied && _actOnProposals != null &&
                 ((int?)payload["proposalFiles"] ?? 0) > 0)
             {
                 _applied = true;
+                string first = action == "diff" ? "diff" : "apply";
                 // 웹 메시지 처리 안에서 Notepad++를 건드리지 않도록 버튼처럼 UI 큐에 넣는다(ChatModule과 같다).
-                _ui.Post(() => Logger.Info("Smoke chat: proposal action=" + action + ", proposals=" + _actOnProposals(action)));
-                if (action == "apply") return;   // 적용은 다시 그린 뒤의 보고를 기다린다
+                _ui.Post(() => Logger.Info("Smoke chat: proposal action=" + first + ", proposals=" + _actOnProposals(first)));
+                if (action != "diff") return;   // 적용은 다시 그린 뒤의 보고를 기다린다
+            }
+            if (action == "revert" && _applied && !_reverted && ((int?)payload["appliedFiles"] ?? 0) > 0)
+            {
+                _reverted = true;
+                Logger.Info("Smoke chat: requesting revert");
+                _ui.Post(() => Logger.Info("Smoke chat: proposal action=revert, proposals=" + _actOnProposals("revert")));
+                return;
             }
 
             _waitingForChat = false;
@@ -310,7 +320,8 @@ namespace AIMarkdownPlusPlus
                         ", conversations=" + (string)payload["conversations"] +
                         ", attachments=" + (string)payload["attachments"] +
                         ", tools=" + (string)payload["tools"] + ", toolRefs=" + (string)payload["toolRefs"] +
-                        ", proposalFiles=" + (string)payload["proposalFiles"] + ", appliedFiles=" + (string)payload["appliedFiles"]);
+                        ", proposalFiles=" + (string)payload["proposalFiles"] + ", appliedFiles=" + (string)payload["appliedFiles"] +
+                        ", quickTasks=" + (string)payload["quickTasks"]);
 
             string expected = mode == "badkey" ? "error" : "completed";
             Finish(last == expected ? null : "the chat ended as '" + last + "', expected '" + expected + "'");

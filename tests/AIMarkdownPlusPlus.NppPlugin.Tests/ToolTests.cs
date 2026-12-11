@@ -598,6 +598,126 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Equal("select 1; -- 사용자가 고침\n", File.ReadAllText(path));
         }
 
+        // ── 새 파일, 되돌리기, 백업 (module-13, Design Ref: workspace-chat §15.7) ──
+
+        private ToolOutcome ProposeNew(params object[] newFiles)
+        {
+            return _tools.Run("propose_changes", JObject.FromObject(new { summary = "새 파일", files = new object[0], new_files = newFiles }), CancellationToken.None);
+        }
+
+        [Fact]
+        public void A_new_file_is_proposed_with_its_whole_content()
+        {
+            ChangeProposal proposal = ProposeNew(new { path = "sub/새.md", content = "# 새 문서\n본문" }).Proposal;
+
+            FileChange file = proposal.Files.Single();
+            Assert.True(file.Created);
+            Assert.Equal("sub/새.md", file.Path);
+            Assert.Equal("# 새 문서\r\n본문\r\n", file.Content);
+            Assert.StartsWith("--- /dev/null\n+++ b/sub/새.md\n@@ -0,0 +1,2 @@\n+# 새 문서\n+본문\n", file.Diff);
+            Assert.False(Directory.Exists(Path.Combine(_root, "sub")));   // 제안만으로는 아무것도 만들지 않는다
+        }
+
+        [Theory]
+        [InlineData("a.md", "이미 있다")]
+        [InlineData("../밖.md", "작업 폴더 밖")]
+        [InlineData(".hidden/x.md", "작업 폴더 밖")]
+        [InlineData("x.exe", "확장자")]
+        public void A_new_file_must_be_new_inside_and_readable(string path, string expected)
+        {
+            ToolOutcome outcome = ProposeNew(new { path, content = "x" });
+
+            Assert.True(outcome.IsError);
+            Assert.Contains(expected, outcome.Content);
+        }
+
+        [Fact]
+        public void Creating_writes_utf8_and_reverting_deletes_it_only_if_unchanged()
+        {
+            ChangeProposal proposal = ProposeNew(new { path = "sub/새.md", content = "한글" }, new { path = "b.md", content = "둘" }).Proposal;
+            string full, problem;
+
+            Assert.True(_tools.ApplyChange(proposal.Id, 0, proposal.Files[0], _backups, out full));
+            Assert.Equal(Encoding.UTF8.GetBytes("한글\r\n"), File.ReadAllBytes(full));   // BOM 없음
+            Assert.Null(proposal.Files[0].BackupFile);
+
+            File.WriteAllText(Path.Combine(_root, "b.md"), "그새 생김");
+            Assert.False(_tools.ApplyChange(proposal.Id, 1, proposal.Files[1], _backups, out full));
+            Assert.Contains("이미 있어", proposal.Files[1].Message);
+            Assert.Equal("그새 생김", File.ReadAllText(Path.Combine(_root, "b.md")));
+
+            Assert.True(_tools.RevertChange(proposal.Files[0], _backups, out full, out problem));
+            Assert.False(File.Exists(full));
+            Assert.Equal(ChangeState.Reverted, proposal.Files[0].State);
+        }
+
+        [Fact]
+        public void Reverting_restores_the_original_bytes()
+        {
+            string path = Path.Combine(_root, "a.md");
+            byte[] original = File.ReadAllBytes(path);
+            ChangeProposal proposal = Propose(new[] { new { path = "a.md", edits = new[] { new { find = "본문 old", replace = "본문 new" } } } }).Proposal;
+            string full, problem;
+            Assert.True(_tools.ApplyChange(proposal.Id, 0, proposal.Files[0], _backups, out full));
+
+            Assert.True(_tools.RevertChange(proposal.Files[0], _backups, out full, out problem));
+
+            Assert.Equal(original, File.ReadAllBytes(path));
+            Assert.Equal("되돌림", proposal.Files[0].Message);
+            Assert.True(_tools.ApplyChange(proposal.Id, 0, proposal.Files[0], _backups, out full));   // 다시 적용
+        }
+
+        [Fact]
+        public void Reverting_does_not_overwrite_later_edits_or_work_without_a_backup()
+        {
+            string path = Path.Combine(_root, "b.sql");
+            ChangeProposal proposal = Propose(new[] { new { path = "b.sql", edits = new[] { new { find = "select 1;", replace = "select 2;" } } } }).Proposal;
+            string full, problem;
+            Assert.True(_tools.ApplyChange(proposal.Id, 0, proposal.Files[0], _backups, out full));
+
+            File.Delete(proposal.Files[0].BackupFile);
+            Assert.False(_tools.RevertChange(proposal.Files[0], _backups, out full, out problem));
+            Assert.Contains("원본 사본이 없어", problem);
+
+            File.WriteAllText(path, "select 3;\n");
+            Assert.False(_tools.RevertChange(proposal.Files[0], _backups, out full, out problem));
+            Assert.Contains("바뀌어", problem);
+            Assert.Equal(ChangeState.Applied, proposal.Files[0].State);
+            Assert.Equal("select 3;\n", File.ReadAllText(path));
+        }
+
+        [Fact]
+        public void Without_a_backup_folder_nothing_is_written()
+        {
+            ChangeProposal proposal = Propose(new[] { new { path = "b.sql", edits = new[] { new { find = "select 1;", replace = "select 2;" } } } }).Proposal;
+            string full;
+
+            Assert.False(_tools.ApplyChange(proposal.Id, 0, proposal.Files[0], null, out full));
+            Assert.Equal("select 1;\n", File.ReadAllText(Path.Combine(_root, "b.sql")));
+        }
+
+        [Fact]
+        public void Old_backups_are_pruned_by_age_and_count()
+        {
+            string root = MakeFolder("pruned");
+            DateTime now = new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc);
+            var store = new BackupStore(root, () => now);
+            for (int i = 0; i < BackupStore.KeepCount + 3; i++)
+            {
+                string folder = Directory.CreateDirectory(Path.Combine(root, "P" + i.ToString("D3"))).FullName;
+                Directory.SetCreationTimeUtc(folder, now.AddMinutes(-i));
+            }
+            Directory.SetCreationTimeUtc(Path.Combine(root, "P001"), now.AddDays(-31));
+
+            store.Prune();
+
+            string[] left = Directory.GetDirectories(root).Select(Path.GetFileName).ToArray();
+            Assert.Equal(BackupStore.KeepCount, left.Length);
+            Assert.DoesNotContain("P001", left);   // 30일이 지남
+            Assert.Contains("P000", left);
+            Assert.DoesNotContain("P202", left);   // 200개 밖
+        }
+
         [Fact]
         public void A_read_only_file_is_reported_not_thrown()
         {

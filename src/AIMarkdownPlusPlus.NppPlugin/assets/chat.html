@@ -43,6 +43,8 @@
 
   <footer class="composer">
     <!-- 이번 질문 한 번에만 붙인다. 보내면 꺼진다 (Design Ref: workspace-chat §14.7 맥락 첨부) -->
+    <!-- 자주 쓰는 작업: 누르면 입력창에 시작 문구를 넣는다. 보내지는 않는다 (Design Ref: workspace-chat §15.7) -->
+    <div id="quick-tasks" class="quick-tasks" hidden></div>
     <div class="attach-row">
       <button type="button" id="attach-document" class="toggle" aria-pressed="false" disabled
               title="현재 문서 전체를 이번 질문에 붙입니다">현재 문서</button>

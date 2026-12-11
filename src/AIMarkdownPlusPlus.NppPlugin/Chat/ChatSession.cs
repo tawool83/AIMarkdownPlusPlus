@@ -75,6 +75,9 @@ namespace AIMarkdownPlusPlus.Chat
         /// <summary>사용자에게 보이는 오류 글. State가 Error일 때만 있다.</summary>
         public string Error { get; set; }
 
+        /// <summary>도구 호출 상한에 닿아 멈춘 답. 화면에 [계속]이 붙는다. Design Ref: workspace-chat §15.7</summary>
+        public bool ToolLimitReached { get; set; }
+
         public string Provider { get; set; }
 
         public string Model { get; set; }

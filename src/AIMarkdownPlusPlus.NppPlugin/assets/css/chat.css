@@ -269,6 +269,37 @@ body {
 .diff-hunk { color: var(--accent); }
 .diff-more { color: var(--muted); }
 
+/* 변경안: 새 파일 표시 */
+.proposal-new {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 8px;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+
+.proposal-file[data-state="reverted"] .proposal-state { color: var(--muted); }
+
+/* 자주 쓰는 작업 (Design Ref: workspace-chat §15.7) */
+.quick-tasks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.quick-task {
+  padding: 1px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.quick-task:hover:not(:disabled) { border-color: var(--accent); }
+
 /* 질문에 붙인 것: 이름과 줄 수만 */
 .turn-attachment {
   margin-top: 4px;

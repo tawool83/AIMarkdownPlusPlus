@@ -74,7 +74,9 @@ namespace AIMarkdownPlusPlus.Chat
                 context.Ui.Post(() => _chat.UseCode(id, block, mode));
             });
 
-            // 변경안: 적용, 거절, 비교. 웹은 말풍선 ID와 순번만 보낸다. Design Ref: workspace-chat §15.6
+            context.Web.On("chat.continueTools", payload => context.Ui.Post(() => _chat.ContinueTools()));
+
+            // 변경안: 적용, 거절, 비교, 되돌리기. 웹은 말풍선 ID와 순번만 보낸다. Design Ref: workspace-chat §15.6, §15.7
             context.Web.On("chat.proposal", payload =>
             {
                 string id = (string)payload["id"];

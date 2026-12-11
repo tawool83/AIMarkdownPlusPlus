@@ -29,6 +29,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
 
         /// <summary>적용하려 했지만 못 했다(Message에 까닭). 까닭이 풀리면 다시 적용할 수 있다.</summary>
         Failed,
+
+        /// <summary>적용했다가 되돌렸다. 원본과 같으므로 다시 적용할 수 있다. Design Ref: workspace-chat §15.7</summary>
+        Reverted,
     }
 
     /// <summary>변경안 안의 파일 하나.</summary>
@@ -67,8 +70,22 @@ namespace AIMarkdownPlusPlus.Core.Tasks
         /// <summary>결과를 모델에게 알렸다(다음 질문 앞의 &lt;changes&gt;).</summary>
         public bool Reported { get; set; }
 
-        /// <summary>적용할 때 남긴 원본 사본의 위치(되돌리기, module-13).</summary>
+        /// <summary>적용할 때 남긴 원본 사본의 위치(되돌리기). 새 파일은 없다.</summary>
         public string BackupFile { get; set; }
+
+        /// <summary>적용해서 쓴 내용의 SHA-256. 되돌릴 때 파일이 그대로인지 본다.</summary>
+        public string AppliedHash { get; set; }
+
+        /// <summary>새로 만드는 파일이다(OriginalHash와 Edits가 없고 Content를 쓴다). Design Ref: workspace-chat §15.7</summary>
+        public bool Created { get; private set; }
+
+        /// <summary>새 파일의 내용(줄바꿈은 CRLF로 맞춘 것).</summary>
+        public string Content { get; private set; }
+
+        public static FileChange ForNewFile(string path, string content, int added, string diff)
+        {
+            return new FileChange(path, null, new TextEdit[0], added, 0, diff) { Created = true, Content = content ?? "" };
+        }
     }
 
     /// <summary>propose_changes 한 번으로 낸 변경안. Design Ref: workspace-chat §15.6</summary>

@@ -1139,7 +1139,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         private string _notes;
 
         /// <summary>처음에는 db.md를 고치는 변경안을 내고, 결과를 받으면 답한다.</summary>
-        private void AnswerWithProposal()
+        private void AnswerWithProposal(string proposalJson = null)
         {
             _setup.SupportsTools = true;
             _host.ConfigDirectory = MakeFolder("npp-config");
@@ -1149,7 +1149,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             {
                 if (request.Turns.Last().ToolResults == null)
                 {
-                    var input = JObject.Parse("{\"summary\":\"제목을 바꾼다\",\"files\":[{\"path\":\"db.md\",\"edits\":[{\"find\":\"# DB\",\"replace\":\"# 데이터베이스\"}]}]}");
+                    var input = JObject.Parse(proposalJson ?? "{\"summary\":\"제목을 바꾼다\",\"files\":[{\"path\":\"db.md\",\"edits\":[{\"find\":\"# DB\",\"replace\":\"# 데이터베이스\"}]}],\"new_files\":[]}");
                     var result = new ChatResult
                     {
                         Stop = StopKind.ToolUse,
@@ -1250,6 +1250,80 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Equal("# DB\n\n장애 기록\n", Db);
         }
 
+        // ── 되돌리기와 새 파일 (module-13, Design Ref: workspace-chat §15.7) ─────────
+
+        [Fact]
+        public void An_applied_proposal_is_reverted_in_one_step_and_can_be_applied_again()
+        {
+            AnswerWithProposal("{\"summary\":\"정리\",\"files\":[{\"path\":\"db.md\",\"edits\":[{\"find\":\"# DB\",\"replace\":\"# 데이터베이스\"}]}]," +
+                               "\"new_files\":[{\"path\":\"요약/db.md\",\"content\":\"# 요약\\n장애\"}]}");
+            string id = _chat.Session.Messages[1].Id;
+            string summary = Path.Combine(_notes, "요약", "db.md");
+
+            _chat.HandleProposal(id, 0, -1, "apply");
+            Assert.Equal("# 데이터베이스\n\n장애 기록\n", Db);
+            Assert.Equal("# 요약\r\n장애\r\n", File.ReadAllText(summary));
+            Assert.True((bool)_web.Last("chat.tool")["proposal"]["files"][1]["created"]);
+
+            _dialogs.ConfirmAnswer = false;
+            _chat.HandleProposal(id, 0, -1, "revert");
+            Assert.Equal("# 데이터베이스\n\n장애 기록\n", Db);   // 묻고, 아니라고 하면 그대로
+
+            _dialogs.ConfirmAnswer = true;
+            _chat.HandleProposal(id, 0, -1, "revert");
+
+            Assert.Contains("2개", _dialogs.Confirms.Last());
+            Assert.Equal("# DB\n\n장애 기록\n", Db);
+            Assert.False(File.Exists(summary));
+            Assert.All(Proposal.Files, file => Assert.Equal(ChangeState.Reverted, file.State));
+            Assert.Equal("reverted", (string)_web.Last("chat.tool")["proposal"]["files"][0]["state"]);
+
+            Ask("어떻게 됐어?", "되돌렸네요");
+            string sent = _provider.Requests.Last().Turns.Last().Text;
+            Assert.Contains("db.md: 적용했다가 되돌림", sent);
+            Assert.Contains("요약/db.md: 만들었다가 되돌림", sent);
+
+            _chat.HandleProposal(id, 0, 0, "apply");   // 되돌린 것은 다시 적용할 수 있다
+            Assert.Equal("# 데이터베이스\n\n장애 기록\n", Db);
+        }
+
+        [Fact]
+        public void A_file_changed_or_unsaved_after_applying_is_not_reverted()
+        {
+            AnswerWithProposal();
+            string id = _chat.Session.Messages[1].Id;
+            string full = Path.Combine(_notes, "db.md");
+            _chat.HandleProposal(id, 0, 0, "apply");
+
+            _host.EditorStates[full] = EditorFileState.Modified;
+            _chat.HandleProposal(id, 0, -1, "revert");
+            Assert.Equal(ChangeState.Applied, Proposal.Files[0].State);
+            Assert.Contains("저장하지 않은 수정", Proposal.Files[0].Message);
+
+            _host.EditorStates[full] = EditorFileState.NotOpen;
+            File.WriteAllText(full, "# 데이터베이스\n사용자가 더 고침\n");
+            _chat.HandleProposal(id, 0, -1, "revert");
+            Assert.Equal(ChangeState.Applied, Proposal.Files[0].State);
+            Assert.Contains("적용한 뒤에 파일이 바뀌어", Proposal.Files[0].Message);
+            Assert.Equal("# 데이터베이스\n사용자가 더 고침\n", Db);
+        }
+
+        [Fact]
+        public void A_created_file_round_trips_through_history_and_can_be_undone_after_reopening()
+        {
+            AnswerWithProposal("{\"summary\":\"새 문서\",\"files\":[],\"new_files\":[{\"path\":\"new.md\",\"content\":\"새 글\"}]}");
+            _chat.HandleProposal(_chat.Session.Messages[1].Id, 0, 0, "apply");
+            string conversation = _chat.Session.Id;
+            _chat.NewConversation();
+            _chat.OpenConversation(conversation);
+
+            Assert.True(Proposal.Files[0].Created);
+            Assert.Equal("새 글\r\n", Proposal.Files[0].Content);
+            _chat.HandleProposal(_chat.Session.Messages[1].Id, 0, -1, "revert");
+
+            Assert.False(File.Exists(Path.Combine(_notes, "new.md")));
+        }
+
         [Fact]
         public void A_reopened_conversation_can_still_apply_its_proposal()
         {
@@ -1325,14 +1399,31 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
                 return result;
             };
 
+            _chat.OnWebReady();
             _chat.Send("끝없이");
 
+            // 상한에 닿아도 오류가 아니라 멈춘 답이다. [계속]이 붙는다. Design Ref: workspace-chat §15.7
             ChatMessage answer = _chat.Session.Messages[1];
-            Assert.Equal(ChatMessageState.Error, answer.State);
-            Assert.Contains("상한", answer.Error);
-            Assert.Equal(ChatController.MaxToolCalls + 1, answer.ToolCalls.Count());
-            Assert.True(answer.ToolCalls.Last().IsError);   // 상한을 알리는 결과 하나
+            Assert.Equal(ChatMessageState.Completed, answer.State);
+            Assert.True(answer.ToolLimitReached);
+            Assert.Equal(ChatController.MaxToolCalls + 2, answer.ToolCalls.Count());
+            Assert.True(answer.ToolCalls.Skip(ChatController.MaxToolCalls).All(call => call.IsError));   // 상한을 알린 것, 실행하지 않은 것
             Assert.Equal(ChatController.MaxToolCalls + 2, _provider.Requests.Count);
+            Assert.Contains("계속할까요", (string)_web.Last("chat.done")["toolLimit"]);
+
+            // [계속]: 새 질문으로 이어 가고, 이력의 모든 tool_use에 결과가 있다.
+            n = 0;
+            _provider.Answer = (request, sink, cancellation) =>
+                new ChatResult { Stop = StopKind.Completed, Text = "다 봤습니다", Raw = JArray.Parse("[{\"type\":\"text\",\"text\":\"다 봤습니다\"}]") };
+            _chat.ContinueTools();
+
+            IReadOnlyList<ChatTurn> sent = _provider.Requests.Last().Turns;
+            Assert.Equal(ChatText.ContinueToolsPrompt, sent.Last().Text);
+            Assert.Equal(sent.Count(turn => turn.ToolResults != null), answer.Steps.Count);
+            Assert.False(_chat.Session.Messages[3].ToolLimitReached);
+
+            _chat.ContinueTools();   // 마지막 답이 멈춘 답이 아니면 아무 일도 없다
+            Assert.Equal(4, _chat.Session.Messages.Count);
         }
     }
 

@@ -113,6 +113,7 @@ namespace AIMarkdownPlusPlus.Chat
                     ChatMessage message = session.Append(role, (string)turn["text"]);
                     message.State = ParseState((string)turn["state"]);
                     message.Error = (string)turn["error"];
+                    message.ToolLimitReached = (bool?)turn["toolLimit"] == true;
                     message.Provider = (string)turn["provider"];
                     message.Model = (string)turn["model"];
                     message.Raw = turn["raw"] as JArray;
@@ -187,6 +188,7 @@ namespace AIMarkdownPlusPlus.Chat
                 // 받는 중에 저장되면(작업 폴더를 바꿀 때) 중단된 것으로 남긴다.
                 turn["state"] = message.State == ChatMessageState.Streaming ? "cancelled" : message.StateName;
                 if (message.Error != null) turn["error"] = message.Error;
+                if (message.ToolLimitReached) turn["toolLimit"] = true;
                 if (message.Provider != null) turn["provider"] = message.Provider;
                 if (message.Model != null) turn["model"] = message.Model;
                 if (message.Raw != null) turn["raw"] = message.Raw;
@@ -267,6 +269,9 @@ namespace AIMarkdownPlusPlus.Chat
                     ["message"] = file.Message,
                     ["reported"] = file.Reported,
                     ["backup"] = file.BackupFile,
+                    ["appliedHash"] = file.AppliedHash,
+                    ["created"] = file.Created ? (JToken)true : null,
+                    ["content"] = file.Created ? file.Content : null,
                 })),
             };
         }
@@ -277,17 +282,18 @@ namespace AIMarkdownPlusPlus.Chat
             var files = (record["files"] as JArray ?? new JArray()).OfType<JObject>().Select(item =>
             {
                 ChangeState state;
-                var file = new FileChange(
-                    (string)item["path"], (string)item["hash"],
-                    (item["edits"] as JArray ?? new JArray()).OfType<JObject>()
-                        .Select(edit => new TextEdit((string)edit["find"], (string)edit["replace"])).ToArray(),
-                    (int?)item["added"] ?? 0, (int?)item["removed"] ?? 0, (string)item["diff"])
-                {
-                    State = Enum.TryParse((string)item["state"], out state) ? state : ChangeState.Pending,
-                    Message = (string)item["message"] ?? "",
-                    Reported = (bool?)item["reported"] == true,
-                    BackupFile = (string)item["backup"],
-                };
+                FileChange file = (bool?)item["created"] == true
+                    ? FileChange.ForNewFile((string)item["path"], (string)item["content"], (int?)item["added"] ?? 0, (string)item["diff"])
+                    : new FileChange(
+                        (string)item["path"], (string)item["hash"],
+                        (item["edits"] as JArray ?? new JArray()).OfType<JObject>()
+                            .Select(edit => new TextEdit((string)edit["find"], (string)edit["replace"])).ToArray(),
+                        (int?)item["added"] ?? 0, (int?)item["removed"] ?? 0, (string)item["diff"]);
+                file.State = Enum.TryParse((string)item["state"], out state) ? state : ChangeState.Pending;
+                file.Message = (string)item["message"] ?? "";
+                file.Reported = (bool?)item["reported"] == true;
+                file.BackupFile = (string)item["backup"];
+                file.AppliedHash = (string)item["appliedHash"];
                 return file;
             }).Where(file => !string.IsNullOrEmpty(file.Path));
             return new ChangeProposal((string)record["id"], (string)record["summary"], files);

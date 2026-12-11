@@ -127,7 +127,7 @@ function statusOf(turn, thinking) {
     case 'error':
       return turn.error || '요청을 처리하지 못했습니다.';
     default:
-      return '';
+      return turn.toolLimit || '';
   }
 }
 
@@ -214,7 +214,12 @@ function renderTools(turnId) {
   return box;
 }
 
-const CHANGE_STATES = { pending: '', applied: '적용함', rejected: '거절함', failed: '적용 못 함' };
+const CHANGE_STATES = { pending: '', applied: '적용함', rejected: '거절함', failed: '적용 못 함', reverted: '되돌림' };
+
+/** 다시 적용할 수 있는 상태. */
+function canApply(state) {
+  return state === 'pending' || state === 'failed' || state === 'reverted';
+}
 
 /** 비교 글 한 줄에 색을 입힌다. 글은 textContent로만 넣는다. */
 function diffLine(line) {
@@ -241,15 +246,18 @@ function renderProposals(turnId) {
   calls.forEach((call, callIndex) => {
     if (!call || !call.proposal) return;
     const proposal = call.proposal;
-    const open = proposal.files.some((file) => file.state === 'pending' || file.state === 'failed');
+    const open = proposal.files.some((file) => canApply(file.state));
+    const undecided = proposal.files.some((file) => file.state === 'pending' || file.state === 'failed');
+    const applied = proposal.files.some((file) => file.state === 'applied');
     const card = element('div', 'proposal');
 
     const head = element('div', 'proposal-head');
     head.append(element('span', 'proposal-title', '📝 변경안 · 파일 ' + proposal.files.length + '개'));
     if (open) {
       head.append(proposalButton('모두 적용', 'apply', callIndex, -1));
-      head.append(proposalButton('모두 거절', 'reject', callIndex, -1));
+      if (undecided) head.append(proposalButton('모두 거절', 'reject', callIndex, -1));
     }
+    if (applied) head.append(proposalButton('되돌리기', 'revert', callIndex, -1));
     head.append(proposalButton('비교', 'diff', callIndex, -1));
     card.append(head);
     if (proposal.summary) card.append(element('div', 'proposal-summary', proposal.summary));
@@ -260,15 +268,21 @@ function renderProposals(turnId) {
       item.dataset.state = file.state;
       const row = element('div', 'proposal-row');
       row.append(element('span', 'proposal-path', file.path));
+      if (file.created) row.append(element('span', 'proposal-new', '새 파일'));
       row.append(element('span', 'proposal-count', '+' + file.added + ' −' + file.removed));
       if (CHANGE_STATES[file.state]) row.append(element('span', 'proposal-state', CHANGE_STATES[file.state]));
+      if (canApply(file.state)) {
+        row.append(proposalButton(file.state === 'pending' ? '적용' : '다시 적용', 'apply', callIndex, fileIndex));
+      }
       if (file.state === 'pending' || file.state === 'failed') {
-        row.append(proposalButton(file.state === 'failed' ? '다시 적용' : '적용', 'apply', callIndex, fileIndex));
         row.append(proposalButton('거절', 'reject', callIndex, fileIndex));
       }
       row.append(proposalButton('비교', 'diff', callIndex, fileIndex));
       item.append(row);
-      if (file.state === 'failed' && file.message) item.append(element('div', 'proposal-message', file.message));
+      // 실패한 까닭, 되돌리지 못한 까닭("적용함 · ...")을 보인다.
+      if ((file.state === 'failed' || (file.state === 'applied' && file.message.indexOf(' · ') > 0)) && file.message) {
+        item.append(element('div', 'proposal-message', file.message));
+      }
 
       const preview = element('details', 'proposal-preview');
       preview.append(element('summary', null, '미리 보기'));
@@ -333,6 +347,11 @@ function renderTurn(node, turn, thinking, isLast) {
       const more = button('이어서', 'chat.continue');
       more.classList.add('retry');
       node.append(more);
+    } else if (turn.toolLimit) {
+      // 도구 호출 상한에 닿아 멈췄다. 계속할지 사용자가 정한다. Design Ref: workspace-chat §15.7
+      const more = button('계속', 'chat.continueTools');
+      more.classList.add('retry');
+      node.append(more);
     }
   }
 }
@@ -390,8 +409,35 @@ function refreshHistory() {
   deleteChat.disabled = !saved;
 }
 
+// ── 자주 쓰는 작업 (Design Ref: workspace-chat §15.7, FR-29) ──────────────
+const quickTasks = document.getElementById('quick-tasks');
+const QUICK_TASKS = [
+  ['중복 내용 찾기', '작업 폴더의 문서들에서 내용이 겹치거나 중복된 부분을 찾아 파일과 줄로 알려 줘. 고치지는 말고 목록과 어떻게 합치면 좋을지만.'],
+  ['오타와 맞춤법', '작업 폴더의 문서에서 오타와 맞춤법 오류를 찾아 고치는 변경안을 만들어 줘. 뜻이 바뀌는 수정은 하지 마.'],
+  ['형식 통일', '작업 폴더의 Markdown 문서들의 형식(제목 단계, 목록 기호, 빈 줄)을 하나로 맞추는 변경안을 만들어 줘. 먼저 어떤 규칙으로 맞출지 알려 줘.'],
+  ['요약 문서 만들기', '작업 폴더의 문서들을 읽고 핵심을 정리한 요약 문서를 새 파일 요약.md로 만드는 변경안을 만들어 줘.'],
+];
+for (const [label, prompt] of QUICK_TASKS) {
+  const chip = element('button', 'quick-task', label);
+  chip.type = 'button';
+  chip.title = prompt;
+  chip.addEventListener('click', () => {
+    input.value = prompt;
+    input.focus();
+    input.setSelectionRange(prompt.length, prompt.length);
+    refreshComposer();
+  });
+  quickTasks.append(chip);
+}
+
+function refreshQuickTasks() {
+  quickTasks.hidden = !(chat.ready === true && workspace.dataset.state === 'ok');
+  for (const chip of quickTasks.children) chip.disabled = chat.busy === true;
+}
+
 function refreshComposer() {
   const ready = chat.ready === true;
+  refreshQuickTasks();
 
   setup.hidden = ready || chat.ready === null;
   setupText.textContent = REASONS[chat.reason] || 'AI 공급자를 설정해 주세요.';
@@ -423,6 +469,7 @@ function report() {
     toolRefs: last ? last.querySelectorAll('.tool-ref').length : 0,
     proposalFiles: last ? last.querySelectorAll('.proposal-file').length : 0,
     appliedFiles: last ? last.querySelectorAll('.proposal-file[data-state="applied"]').length : 0,
+    quickTasks: quickTasks.hidden ? 0 : quickTasks.children.length,
     lastState: last ? last.dataset.state : null,
     lastChars: lastText ? lastText.textContent.length : 0,
     lastCodeBlocks: lastAnswer ? Number(lastAnswer.dataset.codeBlocks || 0) : 0,
@@ -453,6 +500,7 @@ function submit() {
 
 on('chat.workspace', (payload) => {
   renderWorkspace(payload);
+  refreshQuickTasks();
   lastWorkspace = payload;
   refreshEmpty();
   report();
@@ -548,7 +596,7 @@ on('chat.done', (payload) => {
   const node = findTurn(payload.id);
   if (!node) return;
   keepAtBottom(() => renderTurn(
-    node, { id: payload.id, role: 'assistant', html: payload.html, state: payload.state, error: payload.error }, false));
+    node, { id: payload.id, role: 'assistant', html: payload.html, state: payload.state, error: payload.error, toolLimit: payload.toolLimit }, false));
   report();
 });
 
