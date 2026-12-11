@@ -141,6 +141,7 @@ namespace AIMarkdownPlusPlus
 
                 string tabProblem = tabBar ? "the viewer page still has a tab bar" : null;
                 string scrollProblem = ScrollProblem(sync, editorLine, viewerLine, nextLine, scrollTop);
+                if (scrollProblem == null) scrollProblem = await ViewerScrollProblemAsync(sync, editorLine);
                 string exportProblem = await ExportAsync();
                 ToggleAi();
 
@@ -181,6 +182,25 @@ namespace AIMarkdownPlusPlus
 
             bool contains = viewerLine <= editorLine && (nextLine < 0 || editorLine < nextLine);
             return contains ? null : "the viewer is not at the editor's line";
+        }
+
+        /// <summary>
+        /// 반대 방향: 뷰어를 맨 위로 스크롤하면 에디터가 따라와야 하고, 그 뒤 뷰어가 다시 밀려나면 안 된다.
+        /// 동기화가 꺼져 있으면 에디터가 움직이지 않아야 한다.
+        /// </summary>
+        private async Task<string> ViewerScrollProblemAsync(bool sync, int editorLineBefore)
+        {
+            await _page.EvaluateAsync("document.getElementById('viewer').scrollTop = 0");
+            await Task.Delay(ScrollSettleMs);
+
+            int editorLine = _editor.GetFirstVisibleDocLine();
+            string scrollTop = await _page.EvaluateAsync("Math.round(document.getElementById('viewer').scrollTop)");
+            Logger.Info("Smoke probe: viewer scrolled to top, editorLine=" + editorLine + ", scrollTop=" + scrollTop);
+
+            if (!sync) return editorLine == editorLineBefore ? null : "the editor scrolled although scroll sync is off";
+
+            if (editorLine > 2) return "the editor did not follow the viewer";
+            return scrollTop == "0" ? null : "the viewer moved again after the editor followed it";
         }
 
         /// <summary>메뉴 명령과 같은 경로로 HTML과 PDF를 내보낸다. 저장 위치만 묻지 않고 정해 준다.</summary>

@@ -21,5 +21,11 @@ namespace AIMarkdownPlusPlus.Infrastructure.Abstractions
         /// Design Ref: §4.3 스크롤 동기화
         /// </summary>
         int GetFirstVisibleDocLine();
+
+        /// <summary>
+        /// 문서 줄(0부터)이 화면 맨 위에 오게 스크롤한다. 커서와 선택은 건드리지 않는다.
+        /// 문서 끝에 가까우면 에디터가 갈 수 있는 데까지만 간다.
+        /// </summary>
+        void SetFirstVisibleDocLine(int line);
     }
 }

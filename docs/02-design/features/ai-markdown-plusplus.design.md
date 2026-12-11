@@ -373,6 +373,7 @@ public sealed class DocumentInfo
 | `app.error` | `{ message, source, line }` | `window.onerror`로 잡은 오류. 로그에 남긴다 |
 | `viewer.copyCode` | `{ blockId, code }` | 코드 원문 복사 요청 |
 | `viewer.openLink` | `{ href }` | 링크 클릭. `http`, `https`, `mailto`만 기본 브라우저로 연다. 문서 안의 `#앵커`는 웹에서 그 자리로 스크롤하고 호스트로 보내지 않는다 |
+| `viewer.scrolled` | `{ line, ratio }` | (웹 → 호스트) 사용자가 뷰어를 스크롤했다. `line`은 뷰어 맨 위의 문서 줄, 모르면 null이고 `ratio`(0~1)를 쓴다 |
 | `viewer.rendered` | `{ seq, blocks, codeBlocks, highlighted, images }` | 본문 교체를 마쳤다. smoke test의 통과 기준으로 쓴다 |
 | `viewer.imageFailed` | `{ src }` | 이미지를 불러오지 못했다. 로그에 경고로 남긴다 |
 
@@ -391,7 +392,10 @@ public sealed class DocumentInfo
 
 **스크롤 동기화 (FR-06)**
 
-- 방향은 에디터 → 뷰어 한쪽이다. 원본과 같다.
+- 방향은 양쪽이다. 처음에는 원본처럼 에디터 → 뷰어 한쪽이었고, 2026-12-11 사용자 요청으로 뷰어 → 에디터를 추가했다.
+  - 뷰어 → 에디터: 사용자가 뷰어를 스크롤하면 웹이 맨 위에 보이는 위치의 문서 줄을 `viewer.scrolled { line, ratio }`로 보낸다(줄 번호를 모르면 `line`은 null). 호스트는 그 줄이 에디터 맨 위에 오게 한다. 커서와 선택은 건드리지 않는다.
+  - 되먹임 방지: 웹은 코드로 옮긴 위치를 기억해 두고 그 위치에서 온 scroll 이벤트는 보내지 않는다. 호스트는 에디터를 옮긴 뒤 실제로 간 줄을 "이미 보낸 줄"로 적어 뷰어로 되돌려 보내지 않는다.
+  - 설정은 "스크롤 동기화" 하나로 두 방향을 함께 켜고 끈다.
 - 줄 번호 기준으로 맞춘다. `data-line`이 있는 블록 중 대상 줄을 감싸는 앞뒤 블록을 찾아 그 사이를 줄 수 비율로 보간한다.
 - 첫 블록 앞은 문서 시작(0줄, 0px)과, 마지막 블록 뒤는 문서 끝(`lineCount`줄, 본문 끝)과 보간한다. 그래서 `lineCount`를 함께 보낸다 (module-3에서 추가).
 - `data-line` 블록이 하나도 없으면 `ratio`(첫 보이는 줄 ÷ 스크롤 가능한 줄 수)로 맞춘다.
@@ -919,3 +923,4 @@ PluginEntry ─▶ PluginRoot ─▶ ViewerModule ─┐
 | 0.7 | 2026-12-10 | module-5 결과 반영: 원본 폴더와 빌드 설정 삭제, 라이선스 폴더 구성, 설치 스크립트, 열린 항목 정리 | tawool83 |
 | 0.8 | 2026-12-10 | 분석(Check) 결과 반영: 원격 이미지 설정(`AllowRemoteImages`, 기본 꺼짐), 네트워크 공유 이미지 거부와 백그라운드 읽기, 의존 DLL 로드 실패 처리, 스레드 규칙과 빈 catch 규칙을 실제에 맞춤, §2.4·§5.3의 이름 정정 | tawool83 |
 | 0.9 | 2026-12-10 | 재확인 결과 반영: 본문의 `link`·`meta`·`base` 제거, §1.2의 스레드 문구를 §6.2와 맞춤 | tawool83 |
+| 0.10 | 2026-12-11 | 스크롤 동기화를 양방향으로 (§4.3, `viewer.scrolled`) | tawool83 |

@@ -64,6 +64,7 @@ namespace AIMarkdownPlusPlus.Viewer
             context.Web.On("viewer.copyCode", OnCopyCode);
             context.Web.On("viewer.openLink", OnOpenLink);
             context.Web.On("viewer.rendered", OnRendered);
+            context.Web.On("viewer.scrolled", OnViewerScrolled);
             context.Web.On("viewer.imageFailed", OnImageFailed);
 
             context.Menu.SetChecked(ViewerManifest.SyncScroll, context.Settings.Current.SyncScroll);
@@ -284,7 +285,7 @@ namespace AIMarkdownPlusPlus.Viewer
         // ── 스크롤 동기화 ────────────────────────────────────────────────────
 
         /// <summary>
-        /// Design Ref: §4.3 스크롤 동기화 — 에디터 → 뷰어 한쪽 방향.
+        /// Design Ref: §4.3 스크롤 동기화 — 에디터 → 뷰어 방향.
         /// 에디터를 스크롤할 때마다 불리므로 줄이 그대로면 보내지 않는다.
         /// </summary>
         /// <param name="force">줄이 직전과 같아도 보낸다.</param>
@@ -298,6 +299,27 @@ namespace AIMarkdownPlusPlus.Viewer
 
             _lastScrollLine = target.Line;
             _context.Web.Post("viewer.scrollTo", ScrollPayload(target));
+        }
+
+        /// <summary>
+        /// 뷰어 → 에디터 방향. 사용자가 뷰어를 스크롤했다. 에디터의 보이는 위치만 옮기고 커서는 두지 않는다.
+        /// 옮긴 뒤 에디터가 스크롤 알림을 보내지만, 그 줄을 이미 보낸 것으로 적어 두어 뷰어로 되돌아가지 않는다.
+        /// </summary>
+        private void OnViewerScrolled(JObject payload)
+        {
+            if (_scrollSuspended || !_panelVisible) return;
+            if (!_context.Settings.Current.SyncScroll) return;
+
+            IEditorGateway editor = _context.Editor;
+            int line = ScrollSync.EditorLine(
+                (int?)payload["line"], (double?)payload["ratio"] ?? 0.0,
+                editor.GetLineCount(), editor.GetLinesOnScreen());
+
+            if (line == editor.GetFirstVisibleDocLine()) return;
+
+            editor.SetFirstVisibleDocLine(line);
+            // 문서 끝에서는 요청한 줄까지 못 갈 수 있다. 실제로 간 줄을 적는다.
+            _lastScrollLine = editor.GetFirstVisibleDocLine();
         }
 
         private ScrollTarget CurrentScrollTarget()

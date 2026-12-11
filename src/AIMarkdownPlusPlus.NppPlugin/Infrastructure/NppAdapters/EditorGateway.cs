@@ -61,6 +61,13 @@ namespace AIMarkdownPlusPlus.Infrastructure.NppAdapters
             return (int)Send(scintilla, SciMsg.SCI_DOCLINEFROMVISIBLE, visibleLine, IntPtr.Zero).ToInt64();
         }
 
+        public void SetFirstVisibleDocLine(int line)
+        {
+            IntPtr scintilla = CurrentScintilla();
+            IntPtr visibleLine = Send(scintilla, SciMsg.SCI_VISIBLEFROMDOCLINE, new IntPtr(Math.Max(line, 0)), IntPtr.Zero);
+            Send(scintilla, SciMsg.SCI_SETFIRSTVISIBLELINE, visibleLine, IntPtr.Zero);
+        }
+
         private static IntPtr CurrentScintilla()
         {
             int which;

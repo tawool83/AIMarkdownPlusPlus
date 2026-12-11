@@ -18,6 +18,18 @@ const copyButtons = new Map();
 // 스크롤 동기화: data-line이 붙은 최상위 블록(문서 순서 = 줄 번호 순서)과 마지막으로 받은 위치.
 let anchors = [];
 let lastTarget = null;
+// 호스트가 마지막으로 알려 준 문서의 줄 수. 마지막 블록 아래 구간을 줄로 바꾸는 데 쓴다.
+let lineCount = 0;
+
+// 우리가 마지막으로 맞춰 놓은 위치. scroll 이벤트가 이 값에서 왔으면 사용자가 움직인 것이 아니다.
+let placedTop = 0;
+let scrollReportPending = false;
+
+/** 스크롤 위치를 코드에서 옮긴다. 이렇게 옮긴 것은 에디터에 알리지 않는다. */
+function placeScroll(top) {
+  scroller.scrollTop = top;
+  placedTop = scroller.scrollTop;
+}
 
 /**
  * 문서가 가리키는 로컬 이미지를 호스트가 응답하는 주소로 바꾼다. data 주소는 그대로 둔다.
@@ -150,7 +162,7 @@ function scrollToTarget(target) {
 
   if (anchors.length === 0) {
     // 줄 번호를 쓸 수 없으면 비율로 맞춘다.
-    scroller.scrollTop = target.ratio * (scroller.scrollHeight - scroller.clientHeight);
+    placeScroll(target.ratio * (scroller.scrollHeight - scroller.clientHeight));
     return;
   }
 
@@ -177,8 +189,61 @@ function scrollToTarget(target) {
 
   const span = after.line - before.line;
   const fraction = span > 0 ? Math.min((target.line - before.line) / span, 1) : 0;
-  scroller.scrollTop = before.top + fraction * (after.top - before.top);
+  placeScroll(before.top + fraction * (after.top - before.top));
 }
+
+/**
+ * 뷰어 맨 위에 보이는 위치가 문서의 몇 번째 줄인지 구한다. scrollToTarget의 반대 방향이다.
+ * 줄 번호를 쓸 수 없으면 line은 null이고 ratio만 쓴다.
+ */
+function currentPosition() {
+  const top = scroller.scrollTop;
+  const range = scroller.scrollHeight - scroller.clientHeight;
+  const ratio = range > 0 ? Math.min(Math.max(top / range, 0), 1) : 0;
+  if (anchors.length === 0) return { line: null, ratio };
+
+  // 위쪽 위치가 top 이하인 마지막 블록. 없으면 -1.
+  let low = 0;
+  let high = anchors.length - 1;
+  let index = -1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (topOf(anchors[middle].element) <= top + 1) {
+      index = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+
+  const before = index >= 0
+    ? { line: anchors[index].line, top: topOf(anchors[index].element) }
+    : { line: 0, top: 0 };
+  const after = index + 1 < anchors.length
+    ? { line: anchors[index + 1].line, top: topOf(anchors[index + 1].element) }
+    : { line: Math.max(lineCount, before.line + 1), top: scroller.scrollHeight };
+
+  const height = after.top - before.top;
+  const fraction = height > 0 ? Math.min(Math.max((top - before.top) / height, 0), 1) : 0;
+  return { line: Math.floor(before.line + fraction * (after.line - before.line)), ratio };
+}
+
+// 사용자가 뷰어를 스크롤하면 에디터가 따라오게 알린다. 동기화가 꺼져 있으면 호스트가 무시한다.
+scroller.addEventListener('scroll', () => {
+  if (Math.abs(scroller.scrollTop - placedTop) < 1) return;
+  if (scrollReportPending) return;
+
+  scrollReportPending = true;
+  requestAnimationFrame(() => {
+    scrollReportPending = false;
+    if (Math.abs(scroller.scrollTop - placedTop) < 1) return;
+
+    placedTop = scroller.scrollTop;
+    // 늦게 뜬 이미지가 예전 에디터 위치로 되돌리지 않게 한다.
+    lastTarget = null;
+    post('viewer.scrolled', currentPosition());
+  });
+}, { passive: true });
 
 on('viewer.render', (payload) => {
   if (payload.seq < lastSeq) return;
@@ -209,13 +274,14 @@ on('viewer.render', (payload) => {
   anchors = newAnchors;
   // 스크롤 동기화가 꺼져 있으면 scroll이 오지 않는다.
   lastTarget = payload.scroll || null;
+  if (lastTarget && lastTarget.lineCount) lineCount = lastTarget.lineCount;
 
   // 같은 문서를 고치는 중이면 보던 위치를 지킨다.
   // 다른 문서면 에디터가 보고 있는 줄로 가고, 동기화가 꺼져 있으면 맨 위에서 시작한다.
   if (sameDocument) {
-    scroller.scrollTop = scrollTop;
+    placeScroll(scrollTop);
   } else {
-    scroller.scrollTop = 0;
+    placeScroll(0);
     scrollToTarget(lastTarget);
   }
   lastDocKey = payload.docKey;
@@ -241,11 +307,12 @@ on('viewer.notice', (payload) => {
   anchors = [];
   lastTarget = null;
   lastDocKey = null;
-  scroller.scrollTop = 0;
+  placeScroll(0);
 });
 
 on('viewer.scrollTo', (payload) => {
   lastTarget = payload;
+  if (payload.lineCount) lineCount = payload.lineCount;
   scrollToTarget(payload);
 });
 

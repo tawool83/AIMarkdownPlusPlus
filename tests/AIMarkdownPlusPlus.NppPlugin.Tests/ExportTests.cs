@@ -179,6 +179,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             public int GetLineCount() { return 1; }
             public int GetLinesOnScreen() { return 40; }
             public int GetFirstVisibleDocLine() { return 0; }
+            public void SetFirstVisibleDocLine(int line) { }
         }
 
         private sealed class FakeWeb : IWebBridge

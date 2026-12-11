@@ -69,6 +69,36 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
     }
 
     /// <summary>ViewerModule이 언제 viewer.scrollTo를 보내는지. Notepad++와 WebView2 없이 가짜 구현으로 돌린다.</summary>
+    public class EditorLineTests
+    {
+        [Theory]
+        [InlineData(42, 42)]
+        [InlineData(-5, 0)]
+        [InlineData(500, 99)]
+        public void A_viewer_line_is_used_as_is_within_the_document(int viewerLine, int expected)
+        {
+            Assert.Equal(expected, ScrollSync.EditorLine(viewerLine, 0.9, 100, 40));
+        }
+
+        [Theory]
+        [InlineData(0.0, 0)]
+        [InlineData(0.5, 30)]
+        [InlineData(1.0, 60)]
+        [InlineData(7.0, 60)]
+        [InlineData(double.NaN, 0)]
+        public void Without_a_line_the_ratio_maps_onto_the_scrollable_range(double ratio, int expected)
+        {
+            Assert.Equal(expected, ScrollSync.EditorLine(null, ratio, 100, 40));
+        }
+
+        [Fact]
+        public void A_document_shorter_than_the_screen_stays_at_the_top()
+        {
+            Assert.Equal(0, ScrollSync.EditorLine(null, 1.0, 10, 40));
+            Assert.Equal(0, ScrollSync.EditorLine(3, 0.0, 0, 40));
+        }
+    }
+
     public class ViewerScrollTests
     {
         private sealed class FakeHost : INppHost
@@ -91,13 +121,27 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             public int GetLineCount() { return LineCount; }
             public int GetLinesOnScreen() { return OnScreen; }
             public int GetFirstVisibleDocLine() { return FirstLine; }
+
+            /// <summary>에디터가 실제로 갈 수 있는 마지막 줄. 문서 끝에서는 요청한 줄까지 가지 못한다.</summary>
+            public int MaxFirstLine = int.MaxValue;
+            public readonly List<int> Moves = new List<int>();
+
+            public void SetFirstVisibleDocLine(int line)
+            {
+                Moves.Add(line);
+                FirstLine = Math.Min(line, MaxFirstLine);
+            }
         }
 
         private sealed class FakeWeb : IWebBridge
         {
             public readonly List<KeyValuePair<string, JObject>> Posts = new List<KeyValuePair<string, JObject>>();
+            private readonly Dictionary<string, Action<JObject>> _handlers = new Dictionary<string, Action<JObject>>();
             public bool IsReady { get; set; } = true;
-            public void On(string type, Action<JObject> handler) { }
+            public void On(string type, Action<JObject> handler) { _handlers[type] = handler; }
+
+            /// <summary>웹에서 메시지가 온 것처럼 처리기를 부른다.</summary>
+            public void Raise(string type, object payload) { _handlers[type](JObject.FromObject(payload)); }
 
             public void Post(string type, object payload)
             {
@@ -193,6 +237,97 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         {
             _editor.FirstLine = line;
             _module.OnNotification(new NppNotification(NppNotificationKind.VerticalScroll));
+        }
+
+        /// <summary>뷰어를 스크롤한다. 에디터가 따라 움직이면 Notepad++처럼 스크롤 알림도 보낸다.</summary>
+        private void ScrollViewer(int? line, double ratio = 0.0)
+        {
+            int moves = _editor.Moves.Count;
+            _web.Raise("viewer.scrolled", new { line, ratio });
+            if (_editor.Moves.Count > moves)
+            {
+                _module.OnNotification(new NppNotification(NppNotificationKind.VerticalScroll));
+            }
+        }
+
+        [Fact]
+        public void Scrolling_the_viewer_moves_the_editor_and_is_not_echoed_back()
+        {
+            OpenAndRender();
+
+            ScrollViewer(42);
+
+            Assert.Equal(new[] { 42 }, _editor.Moves);
+            Assert.Empty(_web.Of("viewer.scrollTo"));
+        }
+
+        [Fact]
+        public void After_the_viewer_moved_the_editor_scrolling_the_editor_still_works()
+        {
+            OpenAndRender();
+            ScrollViewer(42);
+
+            Scroll(50);
+
+            Assert.Equal(50, (int)Assert.Single(_web.Of("viewer.scrollTo"))["line"]);
+        }
+
+        [Fact]
+        public void When_the_editor_cannot_go_as_far_as_the_viewer_nothing_is_echoed_back()
+        {
+            OpenAndRender();
+            _editor.MaxFirstLine = 60;
+
+            ScrollViewer(95);
+
+            Assert.Equal(60, _editor.FirstLine);
+            Assert.Empty(_web.Of("viewer.scrollTo"));
+        }
+
+        [Fact]
+        public void A_viewer_without_line_numbers_moves_the_editor_by_ratio()
+        {
+            OpenAndRender();
+
+            ScrollViewer(null, 0.5);
+
+            // 100줄, 화면에 40줄: 맨 위 줄이 움직이는 범위는 0~60이다.
+            Assert.Equal(new[] { 30 }, _editor.Moves);
+        }
+
+        [Fact]
+        public void Scrolling_the_viewer_does_nothing_when_scroll_sync_is_off()
+        {
+            _settings.Update(settings => settings.SyncScroll = false);
+            OpenAndRender();
+
+            ScrollViewer(42);
+
+            Assert.Empty(_editor.Moves);
+        }
+
+        [Fact]
+        public void Scrolling_the_viewer_does_nothing_before_the_first_render_or_while_hidden()
+        {
+            _module.OnPanelVisibilityChanged(true);
+            ScrollViewer(42);   // 아직 그려진 것이 없다.
+
+            _ui.Timer.Fire();
+            _module.OnPanelVisibilityChanged(false);
+            ScrollViewer(42);
+
+            Assert.Empty(_editor.Moves);
+        }
+
+        [Fact]
+        public void The_viewer_reporting_the_line_the_editor_is_already_on_moves_nothing()
+        {
+            _editor.FirstLine = 30;
+            OpenAndRender();
+
+            ScrollViewer(30);
+
+            Assert.Empty(_editor.Moves);
         }
 
         [Fact]
