@@ -114,6 +114,24 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             Definitions = BuildDefinitions(_types, _readLines);
         }
 
+        /// <summary>파일 수를 세는 말. 결과의 머리와 요약이 함께 쓴다.</summary>
+        private static string FileCount(int files)
+        {
+            return CoreText.T("파일 " + files + "개", files + " file(s)");
+        }
+
+        /// <summary>작업 폴더 밖의 경로. list_files와 read_file이 같은 글을 쓴다.</summary>
+        private static string OutsideWorkFolder(string path)
+        {
+            return CoreText.T(
+                "작업 폴더 밖이거나 볼 수 없는 경로입니다: " + path + ". 작업 폴더 기준 상대 경로를 쓰세요.",
+                "That path is outside the work folder, or cannot be looked at: " + path +
+                ". Use a path relative to the work folder.");
+        }
+
+        /// <summary>TryNewFile이 "이미 있다"고 한 것을 CreateFile이 알아보는 조각.</summary>
+        private static string ExistsMarker => CoreText.T("이미 있", "already exists");
+
         /// <summary>범위 밖의 값을 맞춘다. 0 이하는 기본값.</summary>
         public static int ClampReadLines(int lines)
         {
@@ -132,68 +150,104 @@ namespace AIMarkdownPlusPlus.Core.Tasks
         {
             new ToolDefinition(
                 ListFiles,
-                "작업 폴더의 파일(" + types.Describe + ") 목록을 크기와 수정 날짜와 함께 돌려준다. " +
-                "어떤 문서가 있는지 모를 때 먼저 쓴다. 최대 " + MaxListed + "개.",
+                CoreText.T(
+                    "작업 폴더의 파일(" + types.Describe + ") 목록을 크기와 수정 날짜와 함께 돌려준다. " +
+                    "어떤 문서가 있는지 모를 때 먼저 쓴다. 최대 " + MaxListed + "개.",
+                    "Lists the files in the work folder (" + types.Describe + ") with their size and modification date. " +
+                    "Use this first when you do not know what documents are there. At most " + MaxListed + " of them."),
                 Schema(
                     new JObject
                     {
-                        ["path"] = Prop("string", "이 폴더 아래만 본다. 작업 폴더 기준 상대 경로. 비우면 작업 폴더 전체"),
-                        ["pattern"] = Prop("string", "파일 이름 조건. '*.md' 같은 와일드카드, 또는 경로에 들어 있는 글자"),
+                        ["path"] = Prop("string", CoreText.T(
+                            "이 폴더 아래만 본다. 작업 폴더 기준 상대 경로. 비우면 작업 폴더 전체",
+                            "Look only under this folder. A path relative to the work folder. Empty means the whole work folder")),
+                        ["pattern"] = Prop("string", CoreText.T(
+                            "파일 이름 조건. '*.md' 같은 와일드카드, 또는 경로에 들어 있는 글자",
+                            "A file name condition: a wildcard such as '*.md', or text contained in the path")),
                     })),
             new ToolDefinition(
                 SearchText,
-                "작업 폴더의 파일(" + types.Describe + ")에서 글자나 정규식을 찾아 '경로:줄: 내용' 꼴로 돌려준다. 최대 " + MaxMatches + "건. " +
-                "찾은 뒤 앞뒤 내용이 필요하면 read_file로 그 줄 근처를 읽는다.",
+                CoreText.T(
+                    "작업 폴더의 파일(" + types.Describe + ")에서 글자나 정규식을 찾아 '경로:줄: 내용' 꼴로 돌려준다. 최대 " + MaxMatches + "건. " +
+                    "찾은 뒤 앞뒤 내용이 필요하면 read_file로 그 줄 근처를 읽는다.",
+                    "Searches the files in the work folder (" + types.Describe + ") for text or a regular expression and returns " +
+                    "'path:line: content' lines. At most " + MaxMatches + " of them. " +
+                    "When you need what surrounds a hit, read around that line with read_file."),
                 Schema(
                     new JObject
                     {
-                        ["query"] = Prop("string", "찾을 글자. regex가 true면 .NET 정규식"),
-                        ["regex"] = Prop("boolean", "query를 정규식으로 본다. 기본 false"),
-                        ["case_sensitive"] = Prop("boolean", "대소문자를 가린다. 기본 false"),
-                        ["path"] = Prop("string", "이 폴더나 파일 안에서만 찾는다. 작업 폴더 기준 상대 경로"),
+                        ["query"] = Prop("string", CoreText.T(
+                            "찾을 글자. regex가 true면 .NET 정규식",
+                            "The text to find. A .NET regular expression when regex is true")),
+                        ["regex"] = Prop("boolean", CoreText.T(
+                            "query를 정규식으로 본다. 기본 false", "Treat query as a regular expression. Default false")),
+                        ["case_sensitive"] = Prop("boolean", CoreText.T(
+                            "대소문자를 가린다. 기본 false", "Match case. Default false")),
+                        ["path"] = Prop("string", CoreText.T(
+                            "이 폴더나 파일 안에서만 찾는다. 작업 폴더 기준 상대 경로",
+                            "Search only inside this folder or file. A path relative to the work folder")),
                     },
                     "query")),
             new ToolDefinition(
                 ReadFile,
-                "파일(" + types.Describe + ") 하나를 줄 번호와 함께 읽는다. 한 번에 최대 " + readLines + "줄. " +
-                "더 남았으면 결과 끝에 다음에 읽을 start_line을 알려 준다.",
+                CoreText.T(
+                    "파일(" + types.Describe + ") 하나를 줄 번호와 함께 읽는다. 한 번에 최대 " + readLines + "줄. " +
+                    "더 남았으면 결과 끝에 다음에 읽을 start_line을 알려 준다.",
+                    "Reads one file (" + types.Describe + ") with line numbers. At most " + readLines + " lines at a time. " +
+                    "When more is left, the end of the result tells you the start_line to read next."),
                 Schema(
                     new JObject
                     {
-                        ["path"] = Prop("string", "작업 폴더 기준 상대 경로"),
-                        ["start_line"] = Prop("integer", "읽기 시작할 줄(1부터). 기본 1"),
-                        ["end_line"] = Prop("integer", "마지막 줄(포함). 기본 start_line + " + (readLines - 1)),
+                        ["path"] = Prop("string", CoreText.T("작업 폴더 기준 상대 경로", "A path relative to the work folder")),
+                        ["start_line"] = Prop("integer", CoreText.T(
+                            "읽기 시작할 줄(1부터). 기본 1", "The line to start at (from 1). Default 1")),
+                        ["end_line"] = Prop("integer", CoreText.T(
+                            "마지막 줄(포함). 기본 start_line + " + (readLines - 1),
+                            "The last line (included). Default start_line + " + (readLines - 1))),
                     },
                     "path")),
             new ToolDefinition(
                 ProposeChanges,
-                "파일을 고치는 변경안을 사용자에게 보인다. 파일은 바로 바뀌지 않고, 사용자가 비교 화면을 보고 파일마다 적용하거나 거절한다. " +
-                "편집은 찾아 바꾸기다: find는 파일에 정확히 한 번 있는 글(read_file 결과에서 줄 번호 접두사를 뺀 그대로, 공백 포함), " +
-                "replace는 그 자리에 넣을 글. 앞의 편집을 적용한 뒤의 글에서 다음 편집을 찾는다. " +
-                "find는 바꿀 곳을 하나로 정할 만큼만 짧게. 한 파일은 한 항목에 모은다. " +
-                "새 파일은 new_files에 경로와 전체 내용으로 넣는다(없는 폴더는 만든다. 이미 있는 파일은 안 된다). " +
-                "files와 new_files를 합쳐 최대 " + MaxProposalFiles + "개, 파일마다 편집 최대 " + MaxEditsPerFile + "개. 파일 지우기는 못 한다.",
+                CoreText.T(
+                    "파일을 고치는 변경안을 사용자에게 보인다. 파일은 바로 바뀌지 않고, 사용자가 비교 화면을 보고 파일마다 적용하거나 거절한다. " +
+                    "편집은 찾아 바꾸기다: find는 파일에 정확히 한 번 있는 글(read_file 결과에서 줄 번호 접두사를 뺀 그대로, 공백 포함), " +
+                    "replace는 그 자리에 넣을 글. 앞의 편집을 적용한 뒤의 글에서 다음 편집을 찾는다. " +
+                    "find는 바꿀 곳을 하나로 정할 만큼만 짧게. 한 파일은 한 항목에 모은다. " +
+                    "새 파일은 new_files에 경로와 전체 내용으로 넣는다(없는 폴더는 만든다. 이미 있는 파일은 안 된다). " +
+                    "files와 new_files를 합쳐 최대 " + MaxProposalFiles + "개, 파일마다 편집 최대 " + MaxEditsPerFile + "개. 파일 지우기는 못 한다.",
+                    "Shows the user a proposal that changes files. Nothing changes right away: the user reviews a diff and applies or " +
+                    "rejects each file. An edit is a find and replace: find is text that appears exactly once in the file (copied from " +
+                    "the read_file result without the line-number prefix, whitespace included), replace is what goes in its place. " +
+                    "Each edit is found in the text left by the edits before it. Keep find just long enough to pin down one place. " +
+                    "Put all edits for one file in one entry. New files go in new_files with their path and whole content " +
+                    "(missing folders are created; an existing file is not allowed). " +
+                    "At most " + MaxProposalFiles + " files in files and new_files together, and at most " + MaxEditsPerFile + " edits per file. " +
+                    "Deleting files is not possible."),
                 Schema(
                     new JObject
                     {
-                        ["summary"] = Prop("string", "무엇을 왜 바꾸는지 한두 문장. 사용자에게 보인다"),
+                        ["summary"] = Prop("string", CoreText.T(
+                            "무엇을 왜 바꾸는지 한두 문장. 사용자에게 보인다",
+                            "One or two sentences on what changes and why. The user sees this")),
                         ["files"] = new JObject
                         {
                             ["type"] = "array",
-                            ["description"] = "고칠 파일들",
+                            ["description"] = CoreText.T("고칠 파일들", "The files to change"),
                             ["items"] = Schema(
                                 new JObject
                                 {
-                                    ["path"] = Prop("string", "작업 폴더 기준 상대 경로"),
+                                    ["path"] = Prop("string", CoreText.T("작업 폴더 기준 상대 경로", "A path relative to the work folder")),
                                     ["edits"] = new JObject
                                     {
                                         ["type"] = "array",
-                                        ["description"] = "차례로 적용할 찾아 바꾸기",
+                                        ["description"] = CoreText.T("차례로 적용할 찾아 바꾸기", "Find and replace edits, applied in order"),
                                         ["items"] = Schema(
                                             new JObject
                                             {
-                                                ["find"] = Prop("string", "파일에 정확히 한 번 있는 글"),
-                                                ["replace"] = Prop("string", "그 자리에 넣을 글. 지우려면 빈 글"),
+                                                ["find"] = Prop("string", CoreText.T(
+                                                    "파일에 정확히 한 번 있는 글", "Text that appears exactly once in the file")),
+                                                ["replace"] = Prop("string", CoreText.T(
+                                                    "그 자리에 넣을 글. 지우려면 빈 글", "What goes in its place. Empty text deletes it")),
                                             },
                                             "find", "replace"),
                                     },
@@ -203,12 +257,14 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                         ["new_files"] = new JObject
                         {
                             ["type"] = "array",
-                            ["description"] = "새로 만들 파일들. 없으면 빈 배열",
+                            ["description"] = CoreText.T("새로 만들 파일들. 없으면 빈 배열", "The files to create. An empty array when there are none"),
                             ["items"] = Schema(
                                 new JObject
                                 {
-                                    ["path"] = Prop("string", "작업 폴더 기준 상대 경로. 읽을 수 있는 확장자여야 한다"),
-                                    ["content"] = Prop("string", "파일의 전체 내용"),
+                                    ["path"] = Prop("string", CoreText.T(
+                                        "작업 폴더 기준 상대 경로. 읽을 수 있는 확장자여야 한다",
+                                        "A path relative to the work folder. Its extension must be one that can be read")),
+                                    ["content"] = Prop("string", CoreText.T("파일의 전체 내용", "The whole content of the file")),
                                 },
                                 "path", "content"),
                         },
@@ -219,7 +275,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
         /// <summary>도구를 돌린다. 모르는 도구, 잘못된 입력, 폴더 밖 경로는 오류 결과다.</summary>
         public ToolOutcome Run(string name, JObject input, CancellationToken cancellation)
         {
-            if (input == null) return Error(name, "도구 입력을 읽지 못했습니다. 입력을 JSON 객체로 다시 보내 주세요.");
+            if (input == null) return Error(name, CoreText.T(
+                "도구 입력을 읽지 못했습니다. 입력을 JSON 객체로 다시 보내 주세요.",
+                "The tool input could not be read. Send the input again as a JSON object."));
 
             try
             {
@@ -229,7 +287,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                     case SearchText: return RunSearch(input, cancellation);
                     case ReadFile: return RunRead(input);
                     case ProposeChanges: return RunPropose(input, cancellation);
-                    default: return Error(name, "모르는 도구입니다: " + name + ". list_files, search_text, read_file, propose_changes 중에서 쓰세요.");
+                    default: return Error(name, CoreText.T(
+                        "모르는 도구입니다: " + name + ". list_files, search_text, read_file, propose_changes 중에서 쓰세요.",
+                        "Unknown tool: " + name + ". Use one of list_files, search_text, read_file, propose_changes."));
                 }
             }
             catch (OperationCanceledException)
@@ -238,7 +298,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                return Error(name, "파일을 읽지 못했습니다(" + ex.GetType().Name + "). 다른 파일로 해 보세요.");
+                return Error(name, CoreText.T(
+                    "파일을 읽지 못했습니다(" + ex.GetType().Name + "). 다른 파일로 해 보세요.",
+                    "The file could not be read (" + ex.GetType().Name + "). Try another file."));
             }
         }
 
@@ -257,9 +319,14 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                 .ToList();
 
             var text = new StringBuilder();
-            text.Append("파일 ").Append(files.Count).Append("개");
-            if (files.Count > MaxListed) text.Append(" (앞의 ").Append(MaxListed).Append("개만 보인다. path나 pattern으로 좁혀라)");
-            if (truncated) text.Append(" (폴더가 커서 다 세지 못했다)");
+            text.Append(FileCount(files.Count));
+            if (files.Count > MaxListed)
+            {
+                text.Append(CoreText.T(
+                    " (앞의 " + MaxListed + "개만 보인다. path나 pattern으로 좁혀라)",
+                    " (only the first " + MaxListed + " are shown; narrow it down with path or pattern)"));
+            }
+            if (truncated) text.Append(CoreText.T(" (폴더가 커서 다 세지 못했다)", " (the folder is large, so not all were counted)"));
             text.Append('\n');
             foreach (FoundFile file in files.Take(MaxListed))
             {
@@ -267,7 +334,7 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                     .Append(file.LastWriteUtc.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).Append(")\n");
             }
 
-            return new ToolOutcome(text.ToString(), false, "파일 " + files.Count + "개");
+            return new ToolOutcome(text.ToString(), false, FileCount(files.Count));
         }
 
         // ── search_text ──────────────────────────────────────────────────────
@@ -275,7 +342,10 @@ namespace AIMarkdownPlusPlus.Core.Tasks
         private ToolOutcome RunSearch(JObject input, CancellationToken cancellation)
         {
             string query = (string)input["query"];
-            if (string.IsNullOrEmpty(query)) return Error(SearchText, "query가 비어 있습니다. 찾을 글자를 넣어 주세요.");
+            if (string.IsNullOrEmpty(query))
+            {
+                return Error(SearchText, CoreText.T("query가 비어 있습니다. 찾을 글자를 넣어 주세요.", "query is empty. Put in the text to find."));
+            }
 
             bool regex = (bool?)input["regex"] == true;
             bool caseSensitive = (bool?)input["case_sensitive"] == true;
@@ -287,7 +357,8 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             }
             catch (ArgumentException ex)
             {
-                return Error(SearchText, "정규식이 올바르지 않습니다: " + ex.Message);
+                return Error(SearchText, CoreText.T(
+                    "정규식이 올바르지 않습니다: ", "The regular expression is not valid: ") + ex.Message);
             }
 
             // path는 폴더일 수도, 파일 하나일 수도 있다.
@@ -362,15 +433,38 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             }
 
             var header = new StringBuilder();
-            header.Append(matches).Append("건, 파일 ").Append(matchedFiles.Count).Append("개");
-            if (more) header.Append(" (").Append(MaxMatches).Append("건에서 멈췄다. 더 좁은 query나 path를 써라)");
-            if (truncated) header.Append(" (시간이나 파일 수 상한으로 일부만 찾았다. path로 좁혀라)");
-            if (skippedLarge > 0) header.Append(" (2MB가 넘는 파일 ").Append(skippedLarge).Append("개는 건너뛰었다)");
-            if (slow) header.Append(" (정규식이 너무 오래 걸려 일부 파일을 건너뛰었다)");
+            header.Append(CoreText.T(
+                matches + "건, 파일 " + matchedFiles.Count + "개",
+                matches + " hit(s) in " + matchedFiles.Count + " file(s)"));
+            if (more)
+            {
+                header.Append(CoreText.T(
+                    " (" + MaxMatches + "건에서 멈췄다. 더 좁은 query나 path를 써라)",
+                    " (stopped at " + MaxMatches + " hits; use a narrower query or path)"));
+            }
+            if (truncated)
+            {
+                header.Append(CoreText.T(
+                    " (시간이나 파일 수 상한으로 일부만 찾았다. path로 좁혀라)",
+                    " (only part was searched because of the time or file count limit; narrow it down with path)"));
+            }
+            if (skippedLarge > 0)
+            {
+                header.Append(CoreText.T(
+                    " (2MB가 넘는 파일 " + skippedLarge + "개는 건너뛰었다)",
+                    " (skipped " + skippedLarge + " file(s) larger than 2MB)"));
+            }
+            if (slow)
+            {
+                header.Append(CoreText.T(
+                    " (정규식이 너무 오래 걸려 일부 파일을 건너뛰었다)",
+                    " (the regular expression took too long, so some files were skipped)"));
+            }
             header.Append('\n');
 
-            string summary = "\"" + Shorten(query, 30) + "\" → " + matches + "건" + (more ? "+" : "") +
-                             (matchedFiles.Count > 0 ? " (파일 " + matchedFiles.Count + "개)" : "");
+            string hits = CoreText.T(matches + "건", matches + " hit(s)");
+            string summary = "\"" + Shorten(query, 30) + "\" → " + hits + (more ? "+" : "") +
+                             (matchedFiles.Count > 0 ? " (" + FileCount(matchedFiles.Count) + ")" : "");
             return new ToolOutcome(header.ToString() + text, false, summary, references);
         }
 
@@ -383,7 +477,12 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             if (!TryDocument((string)input["path"], out full, out problem, quiet: false)) return Error(ReadFile, problem);
 
             var info = new FileInfo(full);
-            if (info.Length > MaxReadFileBytes) return Error(ReadFile, "파일이 너무 큽니다(10MB 초과). search_text로 필요한 줄을 찾아 주세요.");
+            if (info.Length > MaxReadFileBytes)
+            {
+                return Error(ReadFile, CoreText.T(
+                    "파일이 너무 큽니다(10MB 초과). search_text로 필요한 줄을 찾아 주세요.",
+                    "The file is too large (over 10MB). Find the lines you need with search_text."));
+            }
 
             string relative = _workspace.ToRelative(full);
             string[] lines = SplitLines(TextFiles.Read(full));
@@ -392,7 +491,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             int start = Math.Max(1, (int?)input["start_line"] ?? 1);
             if (start > total && total > 0)
             {
-                return Error(ReadFile, relative + "는 " + total + "줄입니다. start_line을 " + total + " 이하로 주세요.");
+                return Error(ReadFile, CoreText.T(
+                    relative + "는 " + total + "줄입니다. start_line을 " + total + " 이하로 주세요.",
+                    relative + " has " + total + " lines. Give a start_line of " + total + " or less."));
             }
             int end = (int?)input["end_line"] ?? start + _readLines - 1;
             end = Math.Min(Math.Min(end, total), start + _readLines - 1);
@@ -409,12 +510,19 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             }
 
             var result = new StringBuilder();
-            result.Append(relative).Append(" (전체 ").Append(total).Append("줄) ").Append(start).Append('~').Append(last).Append("줄\n");
+            result.Append(relative).Append(CoreText.T(
+                " (전체 " + total + "줄) " + start + "~" + last + "줄\n",
+                " (" + total + " lines in all) lines " + start + "-" + last + "\n"));
             result.Append(body);
-            if (last < total) result.Append("(더 있다. 다음은 start_line=").Append(last + 1).Append(")\n");
+            if (last < total)
+            {
+                result.Append(CoreText.T(
+                    "(더 있다. 다음은 start_line=" + (last + 1) + ")\n",
+                    "(There is more. Next: start_line=" + (last + 1) + ")\n"));
+            }
 
             return new ToolOutcome(
-                result.ToString(), false, relative + " (" + start + "~" + last + "줄)",
+                result.ToString(), false, relative + CoreText.T(" (" + start + "~" + last + "줄)", " (lines " + start + "-" + last + ")"),
                 new[] { new ToolReference(relative, start) });
         }
 
@@ -429,10 +537,18 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             string summary = ((string)input["summary"] ?? "").Trim();
             var files = input["files"] as JArray ?? new JArray();
             var newFiles = input["new_files"] as JArray ?? new JArray();
-            if (files.Count + newFiles.Count == 0) return Error(ProposeChanges, "files와 new_files가 비어 있습니다. 고칠 파일이나 만들 파일을 넣으세요.");
+            if (files.Count + newFiles.Count == 0)
+            {
+                return Error(ProposeChanges, CoreText.T(
+                    "files와 new_files가 비어 있습니다. 고칠 파일이나 만들 파일을 넣으세요.",
+                    "files and new_files are both empty. Put in the files to change or create."));
+            }
             if (files.Count + newFiles.Count > MaxProposalFiles)
             {
-                return Error(ProposeChanges, "파일이 " + (files.Count + newFiles.Count) + "개입니다. 한 변경안에 " + MaxProposalFiles + "개까지입니다. 나눠서 제안하세요.");
+                return Error(ProposeChanges, CoreText.T(
+                    "파일이 " + (files.Count + newFiles.Count) + "개입니다. 한 변경안에 " + MaxProposalFiles + "개까지입니다. 나눠서 제안하세요.",
+                    "That is " + (files.Count + newFiles.Count) + " files. One proposal holds at most " + MaxProposalFiles +
+                    ". Propose them in several steps."));
             }
 
             var problems = new List<string>();
@@ -452,7 +568,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                 string relative = _workspace.ToRelative(full);
                 if (!seen.Add(relative))
                 {
-                    problems.Add(relative + ": 같은 파일이 두 번 나온다. 편집을 한 항목에 모아라.");
+                    problems.Add(relative + CoreText.T(
+                        ": 같은 파일이 두 번 나온다. 편집을 한 항목에 모아라.",
+                        ": the same file appears twice. Put all its edits in one entry."));
                     continue;
                 }
 
@@ -461,17 +579,19 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                     .ToList();
                 if (edits.Count == 0)
                 {
-                    problems.Add(relative + ": edits가 비어 있다.");
+                    problems.Add(relative + CoreText.T(": edits가 비어 있다.", ": edits is empty."));
                     continue;
                 }
                 if (edits.Count > MaxEditsPerFile)
                 {
-                    problems.Add(relative + ": 편집이 " + edits.Count + "개다. 파일마다 " + MaxEditsPerFile + "개까지다.");
+                    problems.Add(relative + CoreText.T(
+                        ": 편집이 " + edits.Count + "개다. 파일마다 " + MaxEditsPerFile + "개까지다.",
+                        ": that is " + edits.Count + " edits. One file holds at most " + MaxEditsPerFile + "."));
                     continue;
                 }
                 if (new FileInfo(full).Length > MaxReadFileBytes)
                 {
-                    problems.Add(relative + ": 파일이 너무 크다(10MB 초과).");
+                    problems.Add(relative + CoreText.T(": 파일이 너무 크다(10MB 초과).", ": the file is too large (over 10MB)."));
                     continue;
                 }
 
@@ -485,7 +605,10 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                 }
                 if (TextFiles.Encode(after, decoded.Encoding) == null)
                 {
-                    problems.Add(relative + ": 이 파일은 ANSI(시스템 코드 페이지)로 저장되어 있어 바꿀 글의 일부 글자(이모지 등)를 쓸 수 없다. 그 글자를 빼라.");
+                    problems.Add(relative + CoreText.T(
+                        ": 이 파일은 ANSI(시스템 코드 페이지)로 저장되어 있어 바꿀 글의 일부 글자(이모지 등)를 쓸 수 없다. 그 글자를 빼라.",
+                        ": this file is stored as ANSI (the system code page), so some characters in the replacement (emoji and the like) " +
+                        "cannot be written. Leave those characters out."));
                     continue;
                 }
 
@@ -507,13 +630,15 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                 string relative = _workspace.ToRelative(full);
                 if (!seen.Add(relative))
                 {
-                    problems.Add(relative + ": 같은 파일이 두 번 나온다.");
+                    problems.Add(relative + CoreText.T(": 같은 파일이 두 번 나온다.", ": the same file appears twice."));
                     continue;
                 }
                 string body = NewFileText((string)file["content"]);
                 if (body.Length > MaxNewFileChars)
                 {
-                    problems.Add(relative + ": 내용이 너무 길다(" + MaxNewFileChars.ToString("N0") + "자까지).");
+                    problems.Add(relative + CoreText.T(
+                        ": 내용이 너무 길다(" + MaxNewFileChars.ToString("N0") + "자까지).",
+                        ": the content is too long (at most " + MaxNewFileChars.ToString("N0") + " characters)."));
                     continue;
                 }
 
@@ -524,20 +649,28 @@ namespace AIMarkdownPlusPlus.Core.Tasks
 
             if (problems.Count > 0)
             {
-                return Error(ProposeChanges,
-                    "변경안을 만들지 못했다. 사용자에게는 아무것도 보이지 않았다. 아래를 고쳐 전체를 다시 제안하라.\n- " + string.Join("\n- ", problems));
+                return Error(ProposeChanges, CoreText.T(
+                    "변경안을 만들지 못했다. 사용자에게는 아무것도 보이지 않았다. 아래를 고쳐 전체를 다시 제안하라.\n- ",
+                    "The proposal could not be made. The user saw nothing. Fix the following and propose the whole thing again.\n- ") +
+                    string.Join("\n- ", problems));
             }
 
             var proposal = new ChangeProposal(ChangeProposal.NewId(), summary, changes);
             int added = changes.Sum(change => change.Added);
             int removed = changes.Sum(change => change.Removed);
-            string content =
+            string content = CoreText.T(
                 "변경안 " + proposal.Id + "를 사용자에게 보였다: 파일 " + changes.Count + "개 (+" + added + " -" + removed + "줄). " +
                 "아직 적용되지 않았다. 사용자가 비교 화면을 보고 파일마다 적용하거나 거절한다. " +
                 "결과는 사용자의 다음 메시지 앞에 <changes> 태그로 알려 준다. " +
-                "같은 변경을 다시 제안하지 말고, 무엇을 바꾸는지 짧게 설명한 뒤 답을 마쳐라. 적용되었다고 말하지 마라.";
+                "같은 변경을 다시 제안하지 말고, 무엇을 바꾸는지 짧게 설명한 뒤 답을 마쳐라. 적용되었다고 말하지 마라.",
+                "Proposal " + proposal.Id + " was shown to the user: " + changes.Count + " file(s) (+" + added + " -" + removed + " lines). " +
+                "Nothing has been applied yet. The user reviews a diff and applies or rejects each file. " +
+                "The outcome comes back in a <changes> block before the user's next message. " +
+                "Do not propose the same change again: say briefly what it changes and end your answer. Do not say it was applied.");
             return new ToolOutcome(
-                content, false, "변경안: 파일 " + changes.Count + "개 (+" + added + " −" + removed + ")",
+                content, false,
+                CoreText.T("변경안: 파일 " + changes.Count + "개", "Proposal: " + changes.Count + " file(s)") +
+                " (+" + added + " −" + removed + ")",
                 changes.Select(change => new ToolReference(change.Path, 0)).Take(MaxReferences).ToArray(),
                 proposal);
         }
@@ -552,11 +685,18 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             full = null;
             string problem;
             // 원본을 남기지 못하면 쓰지 않는다. Design Ref: workspace-chat §15.7
-            if (backups == null) return Fail(change, "백업 폴더를 쓸 수 없어 적용하지 않았습니다.", out full);
+            if (backups == null)
+            {
+                return Fail(change, CoreText.T(
+                    "백업 폴더를 쓸 수 없어 적용하지 않았습니다.",
+                    "Not applied: the backup folder cannot be used."), out full);
+            }
             if (change.Created) return CreateFile(change, out full);
             if (!TryDocument(change.Path, out full, out problem, quiet: false))
             {
-                return Fail(change, "파일을 찾지 못했습니다. 옮겼거나 지웠을 수 있습니다.", out full);
+                return Fail(change, CoreText.T(
+                    "파일을 찾지 못했습니다. 옮겼거나 지웠을 수 있습니다.",
+                    "The file was not found. It may have been moved or deleted."), out full);
             }
 
             try
@@ -564,17 +704,24 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                 byte[] bytes = File.ReadAllBytes(full);
                 if (!string.Equals(TextFiles.Hash(bytes), change.OriginalHash, StringComparison.Ordinal))
                 {
-                    return Fail(change, "제안한 뒤에 파일이 바뀌어 적용하지 않았습니다. AI에게 다시 제안해 달라고 하세요.", out full);
+                    return Fail(change, CoreText.T(
+                        "제안한 뒤에 파일이 바뀌어 적용하지 않았습니다. AI에게 다시 제안해 달라고 하세요.",
+                        "Not applied: the file changed after it was proposed. Ask the AI to propose it again."), out full);
                 }
 
                 DecodedText decoded = TextFiles.DecodeDetailed(bytes);
                 string after;
                 if (!TextEditor.TryApply(decoded, change.Edits, out after, out problem))
                 {
-                    return Fail(change, "변경안을 적용하지 못했습니다.", out full);
+                    return Fail(change, CoreText.T("변경안을 적용하지 못했습니다.", "The proposal could not be applied."), out full);
                 }
                 byte[] output = TextFiles.Encode(after, decoded.Encoding);
-                if (output == null) return Fail(change, "파일의 인코딩(ANSI)으로 쓸 수 없는 글자가 있습니다.", out full);
+                if (output == null)
+                {
+                    return Fail(change, CoreText.T(
+                        "파일의 인코딩(ANSI)으로 쓸 수 없는 글자가 있습니다.",
+                        "Some characters cannot be written in the file's encoding (ANSI)."), out full);
+                }
 
                 change.BackupFile = backups.Save(proposalId, fileIndex, change.Path, bytes);
                 WriteReplacing(full, output);
@@ -582,15 +729,19 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             }
             catch (UnauthorizedAccessException)
             {
-                return Fail(change, "파일에 쓸 수 없습니다(읽기 전용이거나 권한이 없음).", out full);
+                return Fail(change, CoreText.T(
+                    "파일에 쓸 수 없습니다(읽기 전용이거나 권한이 없음).",
+                    "The file cannot be written to (read-only, or no permission)."), out full);
             }
             catch (IOException ex)
             {
-                return Fail(change, "파일에 쓰지 못했습니다(" + ex.GetType().Name + "). 다른 프로그램이 쓰고 있는지 확인하세요.", out full);
+                return Fail(change, CoreText.T(
+                    "파일에 쓰지 못했습니다(" + ex.GetType().Name + "). 다른 프로그램이 쓰고 있는지 확인하세요.",
+                    "Writing to the file failed (" + ex.GetType().Name + "). Check whether another program is using it."), out full);
             }
 
             change.State = ChangeState.Applied;
-            change.Message = "적용함";
+            change.Message = CoreText.T("적용함", "Applied");
             return true;
         }
 
@@ -600,9 +751,10 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             string problem;
             if (!TryNewFile(change.Path, out full, out problem))
             {
-                return Fail(change, File.Exists(full ?? "") || problem.Contains("이미 있")
-                    ? "같은 이름의 파일이 이미 있어 만들지 않았습니다."
-                    : "만들 수 없는 경로입니다.", out full);
+                bool exists = File.Exists(full ?? "") || problem.Contains(ExistsMarker);
+                return Fail(change, exists
+                    ? CoreText.T("같은 이름의 파일이 이미 있어 만들지 않았습니다.", "Not created: a file with that name already exists.")
+                    : CoreText.T("만들 수 없는 경로입니다.", "That path cannot be created."), out full);
             }
 
             byte[] bytes = TextFiles.Encode(change.Content, TextEncodingKind.Utf8);
@@ -616,16 +768,20 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             }
             catch (UnauthorizedAccessException)
             {
-                return Fail(change, "그 폴더에 파일을 만들 수 없습니다(권한이 없음).", out full);
+                return Fail(change, CoreText.T(
+                    "그 폴더에 파일을 만들 수 없습니다(권한이 없음).",
+                    "A file cannot be created in that folder (no permission)."), out full);
             }
             catch (IOException)
             {
-                return Fail(change, "같은 이름의 파일이 이미 있거나 만들지 못했습니다.", out full);
+                return Fail(change, CoreText.T(
+                    "같은 이름의 파일이 이미 있거나 만들지 못했습니다.",
+                    "A file with that name already exists, or it could not be created."), out full);
             }
 
             change.AppliedHash = TextFiles.Hash(bytes);
             change.State = ChangeState.Applied;
-            change.Message = "만듦";
+            change.Message = CoreText.T("만듦", "Created");
             return true;
         }
 
@@ -643,7 +799,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             string resolved;
             if (!_workspace.TryResolve(change.Path, out resolved) || !File.Exists(resolved))
             {
-                problem = "파일이 없어 되돌리지 않았습니다(옮겼거나 지웠을 수 있습니다).";
+                problem = CoreText.T(
+                    "파일이 없어 되돌리지 않았습니다(옮겼거나 지웠을 수 있습니다).",
+                    "Not taken back: the file is gone (it may have been moved or deleted).");
                 return KeepApplied(change, problem);
             }
 
@@ -652,7 +810,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                 byte[] now = File.ReadAllBytes(resolved);
                 if (!string.Equals(TextFiles.Hash(now), change.AppliedHash, StringComparison.Ordinal))
                 {
-                    problem = "적용한 뒤에 파일이 바뀌어 되돌리지 않았습니다.";
+                    problem = CoreText.T(
+                        "적용한 뒤에 파일이 바뀌어 되돌리지 않았습니다.",
+                        "Not taken back: the file changed after it was applied.");
                     return KeepApplied(change, problem);
                 }
 
@@ -665,7 +825,9 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                     byte[] original = backups?.Read(change.BackupFile);
                     if (original == null)
                     {
-                        problem = "원본 사본이 없어 되돌리지 않았습니다(보관 기간 " + BackupStore.KeepFor.Days + "일이 지났을 수 있습니다).";
+                        problem = CoreText.T(
+                            "원본 사본이 없어 되돌리지 않았습니다(보관 기간 " + BackupStore.KeepFor.Days + "일이 지났을 수 있습니다).",
+                            "Not taken back: the copy of the original is gone (it is kept for " + BackupStore.KeepFor.Days + " days).");
                         return KeepApplied(change, problem);
                     }
                     WriteReplacing(resolved, original);
@@ -673,24 +835,30 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             }
             catch (UnauthorizedAccessException)
             {
-                problem = "파일에 쓸 수 없어 되돌리지 않았습니다(읽기 전용이거나 권한이 없음).";
+                problem = CoreText.T(
+                    "파일에 쓸 수 없어 되돌리지 않았습니다(읽기 전용이거나 권한이 없음).",
+                    "Not taken back: the file cannot be written to (read-only, or no permission).");
                 return KeepApplied(change, problem);
             }
             catch (IOException ex)
             {
-                problem = "파일에 쓰지 못해 되돌리지 않았습니다(" + ex.GetType().Name + ").";
+                problem = CoreText.T(
+                    "파일에 쓰지 못해 되돌리지 않았습니다(" + ex.GetType().Name + ").",
+                    "Not taken back: writing to the file failed (" + ex.GetType().Name + ").");
                 return KeepApplied(change, problem);
             }
 
             full = resolved;
             change.State = ChangeState.Reverted;
-            change.Message = change.Created ? "되돌림(지움)" : "되돌림";
+            change.Message = change.Created
+                ? CoreText.T("되돌림(지움)", "Taken back (deleted)")
+                : CoreText.T("되돌림", "Taken back");
             return true;
         }
 
         private static bool KeepApplied(FileChange change, string problem)
         {
-            change.Message = "적용함 · " + problem;
+            change.Message = CoreText.T("적용함 · ", "Applied · ") + problem;
             return false;
         }
 
@@ -704,18 +872,25 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             if (trimmed.Length == 0 || !_workspace.TryResolve(trimmed, out resolved) || IsExcluded(resolved) ||
                 string.Equals(resolved, _workspace.Root, StringComparison.OrdinalIgnoreCase))
             {
-                problem = "작업 폴더 밖이거나 만들 수 없는 경로다: " + trimmed + ". 작업 폴더 기준 상대 경로를 쓰라.";
+                problem = CoreText.T(
+                    "작업 폴더 밖이거나 만들 수 없는 경로다: " + trimmed + ". 작업 폴더 기준 상대 경로를 쓰라.",
+                    "That path is outside the work folder, or cannot be created: " + trimmed +
+                    ". Use a path relative to the work folder.");
                 return false;
             }
             full = resolved;
             if (!_types.Includes(resolved))
             {
-                problem = trimmed + ": 이 확장자의 파일만 만들 수 있다(" + _types.Describe + ").";
+                problem = trimmed + CoreText.T(
+                    ": 이 확장자의 파일만 만들 수 있다(" + _types.Describe + ").",
+                    ": only files with these extensions can be created (" + _types.Describe + ").");
                 return false;
             }
             if (File.Exists(resolved) || Directory.Exists(resolved))
             {
-                problem = trimmed + ": 이미 있다. 있는 파일은 files의 편집으로 고쳐라.";
+                problem = trimmed + CoreText.T(
+                    ": 이미 있다. 있는 파일은 files의 편집으로 고쳐라.",
+                    ": it already exists. Change existing files with edits in files.");
                 return false;
             }
             return true;
@@ -789,12 +964,14 @@ namespace AIMarkdownPlusPlus.Core.Tasks
 
             if (!_workspace.TryResolve(trimmed, out folder) || IsExcluded(folder))
             {
-                problem = "작업 폴더 밖이거나 볼 수 없는 경로입니다: " + trimmed + ". 작업 폴더 기준 상대 경로를 쓰세요.";
+                problem = OutsideWorkFolder(trimmed);
                 return false;
             }
             if (!Directory.Exists(folder))
             {
-                problem = "폴더가 없습니다: " + trimmed + ". list_files로 경로를 확인하세요.";
+                problem = CoreText.T(
+                    "폴더가 없습니다: " + trimmed + ". list_files로 경로를 확인하세요.",
+                    "There is no such folder: " + trimmed + ". Check the path with list_files.");
                 return false;
             }
             problem = null;
@@ -809,29 +986,37 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             string trimmed = (path ?? "").Trim();
             if (trimmed.Length == 0)
             {
-                if (!quiet) problem = "path가 비어 있습니다. list_files로 경로를 확인하세요.";
+                if (!quiet) problem = CoreText.T(
+                    "path가 비어 있습니다. list_files로 경로를 확인하세요.",
+                    "path is empty. Check the path with list_files.");
                 return false;
             }
 
             string resolved;
             if (!_workspace.TryResolve(trimmed, out resolved) || IsExcluded(resolved))
             {
-                if (!quiet) problem = "작업 폴더 밖이거나 볼 수 없는 경로입니다: " + trimmed + ". 작업 폴더 기준 상대 경로를 쓰세요.";
+                if (!quiet) problem = OutsideWorkFolder(trimmed);
                 return false;
             }
             if (!File.Exists(resolved))
             {
-                if (!quiet) problem = "파일이 없습니다: " + trimmed + ". list_files나 search_text로 경로를 확인하세요.";
+                if (!quiet) problem = CoreText.T(
+                    "파일이 없습니다: " + trimmed + ". list_files나 search_text로 경로를 확인하세요.",
+                    "There is no such file: " + trimmed + ". Check the path with list_files or search_text.");
                 return false;
             }
             if (!_types.Includes(resolved))
             {
-                if (!quiet) problem = "이 확장자의 파일만 읽을 수 있습니다(" + _types.Describe + "): " + trimmed + ". 다른 확장자는 사용자가 설정에서 더할 수 있습니다.";
+                if (!quiet) problem = CoreText.T(
+                    "이 확장자의 파일만 읽을 수 있습니다(" + _types.Describe + "): " + trimmed +
+                    ". 다른 확장자는 사용자가 설정에서 더할 수 있습니다.",
+                    "Only files with these extensions can be read (" + _types.Describe + "): " + trimmed +
+                    ". The user can add more extensions in the settings.");
                 return false;
             }
             if ((File.GetAttributes(resolved) & Excluded) != 0)
             {
-                if (!quiet) problem = "숨김 파일은 읽지 않습니다: " + trimmed;
+                if (!quiet) problem = CoreText.T("숨김 파일은 읽지 않습니다: ", "Hidden files are not read: ") + trimmed;
                 return false;
             }
 
@@ -931,7 +1116,7 @@ namespace AIMarkdownPlusPlus.Core.Tasks
 
         private static ToolOutcome Error(string name, string message)
         {
-            return new ToolOutcome(message, true, "실패: " + Shorten(message, 60));
+            return new ToolOutcome(message, true, CoreText.T("실패: ", "failed: ") + Shorten(message, 60));
         }
 
         private static JObject Prop(string type, string description)

@@ -1,6 +1,7 @@
 // 두 페이지(미리보기, 채팅)의 공통 틀: 준비 알림, 테마 적용, 오류 보고.
 // Design Ref: workspace-chat §4.2 - app.* 메시지는 페이지가 자기 패널의 호스트와 주고받는다.
 import { on, post } from './bridge.js';
+import { translate, useLanguage } from './i18n.js';
 
 function applyTheme(theme) {
   const dark = theme === 'dark';
@@ -27,6 +28,10 @@ export function start() {
   });
 
   on('app.init', (payload) => {
+    // 언어를 테마보다 먼저 정한다. HTML에 적어 둔 고정 글은 여기서 한 번 바꾼다.
+    // 뒤에 만드는 글은 각 페이지가 i18n의 t()로 넣는다.
+    useLanguage(payload.language);
+    translate();
     applyTheme(payload.theme);
     document.documentElement.dataset.panel = payload.panel || '';
     post('app.initialized', {

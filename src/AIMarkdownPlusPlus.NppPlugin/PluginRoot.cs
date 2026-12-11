@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using AIMarkdownPlusPlus.Chat;
+using AIMarkdownPlusPlus.Core;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Docking;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
@@ -41,12 +42,19 @@ namespace AIMarkdownPlusPlus
         /// <summary>모듈 하나의 자리: 선언, 모듈, 패널, 메뉴 명령의 순번.</summary>
         private sealed class ModuleSlot
         {
-            public ModuleSlot(ModuleManifest manifest)
+            private readonly Func<ModuleManifest> _manifest;
+            private ModuleManifest _value;
+
+            public ModuleSlot(Func<ModuleManifest> manifest)
             {
-                Manifest = manifest;
+                _manifest = manifest;
             }
 
-            public ModuleManifest Manifest { get; }
+            /// <summary>
+            /// 선언은 처음 읽을 때 만든다. 메뉴 이름과 패널 제목이 OnSetInfo에서 정한 언어로 붙어야 하는데,
+            /// 이 자리들은 그보다 먼저(PluginRoot를 만들 때) 생긴다.
+            /// </summary>
+            public ModuleManifest Manifest => _value ?? (_value = _manifest());
 
             /// <summary>시작에 실패했으면 null.</summary>
             public IFeatureModule Module { get; set; }
@@ -108,8 +116,8 @@ namespace AIMarkdownPlusPlus
         // 선언은 의존 DLL 없이 읽힌다. 순서는 모듈에 알림을 보내는 순서이기도 하다.
         private readonly List<ModuleSlot> _slots = new List<ModuleSlot>
         {
-            new ModuleSlot(ViewerManifest.Value),
-            new ModuleSlot(ChatManifest.Value),
+            new ModuleSlot(() => ViewerManifest.Value),
+            new ModuleSlot(() => ChatManifest.Value),
         };
 
         private bool _menuReady;
@@ -135,11 +143,16 @@ namespace AIMarkdownPlusPlus
             Logger.Initialize(_configDirectory);
             Logger.Info(PluginInfo.Name + " " + PluginInfo.Version + " loading from " + PluginInfo.PluginDirectory);
 
+            // 화면 글의 언어를 메뉴를 등록하기 전에 정한다. 설정을 읽지 못해도(아래 catch) 글은 필요하므로
+            // 먼저 Windows 표시 언어를 따라 두고, 설정을 읽으면 그 값으로 다시 정한다. Design Ref: i18n
+            UseLanguage(UiText.Auto);
+
             // Design Ref: §6.1 — 의존 DLL(Markdig, Newtonsoft.Json 등)이 빠져 있어도 메뉴는 등록하고,
             // 패널을 열면 안내문을 보여준다. 그래서 의존 타입을 쓰는 코드는 CreateServices에 모아 따로 감싼다.
             // (빠진 DLL의 타입을 쓰는 메서드는 호출되는 순간 예외가 난다.)
             try
             {
+                LoadSettings();
                 CreateServices();
             }
             catch (Exception ex)
@@ -150,10 +163,27 @@ namespace AIMarkdownPlusPlus
             RegisterMenu();
         }
 
+        /// <summary>
+        /// 설정을 읽고 그 언어를 화면 글에 적용한다. 메뉴와 모듈 선언보다 먼저 와야 한다(이름이 그때 붙는다).
+        /// Newtonsoft.Json을 쓰므로 CreateServices와 같이 따로 감싼다.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void LoadSettings()
+        {
+            _settings = new JsonSettingsStore(_configDirectory);
+            UseLanguage(_settings.Current.UiLanguage);
+        }
+
+        /// <summary>설정값(auto, ko, en)을 플러그인과 Core의 화면 글에 적용한다.</summary>
+        private static void UseLanguage(string setting)
+        {
+            UiText.Use(UiText.Resolve(setting));
+            CoreText.English = UiText.English;
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void CreateServices()
         {
-            _settings = new JsonSettingsStore(_configDirectory);
             _host = new NppHost(_configDirectory);
             _ui = new UiDispatcher();
 
@@ -573,6 +603,7 @@ namespace AIMarkdownPlusPlus
             {
                 panel = slot.Manifest.Name,
                 theme = _lastTheme,
+                language = UiText.Language,
                 pluginName = PluginInfo.Name,
                 version = PluginInfo.Version,
             };

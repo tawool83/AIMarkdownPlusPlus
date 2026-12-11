@@ -2,6 +2,7 @@
 // Design Ref: §4.3 — 로직은 호스트(C#)에 두고 여기서는 화면 조작만 한다.
 import { on, post } from './bridge.js';
 import { codeButton, enhanceCodeBlocks, flash, toFragment } from './content.js';
+import { t } from './i18n.js';
 
 const DOC_ORIGIN = 'https://doc.aimdpp.example';
 const COPIED_MS = 1500;
@@ -54,8 +55,8 @@ function rewriteImages(root, allowRemote) {
       });
       img.removeAttribute('src');
       img.removeAttribute('srcset');
-      img.title = '원격 이미지는 설정에서 "원격 이미지 표시"를 켜야 보입니다: ' + src;
-      if (!img.getAttribute('alt')) img.alt = '원격 이미지 (표시 안 함)';
+      img.title = t('원격 이미지는 설정에서 "원격 이미지 표시"를 켜야 보입니다: {0}', src);
+      if (!img.getAttribute('alt')) img.alt = t('원격 이미지 (표시 안 함)');
       continue;
     }
 
@@ -68,7 +69,7 @@ function rewriteImages(root, allowRemote) {
 /** 코드 블록마다 하이라이팅, 언어 라벨, 복사 버튼. 복사는 호스트가 한다(웹은 클립보드에 직접 쓰지 않는다). */
 function addCopyButton(toolbar, block) {
   const blockId = 'code-' + nextBlockId++;
-  const button = codeButton('복사', () => post('viewer.copyCode', { blockId, code: block.source }));
+  const button = codeButton(t('복사'), () => post('viewer.copyCode', { blockId, code: block.source }));
   toolbar.appendChild(button);
   copyButtons.set(blockId, button);
 }
@@ -290,7 +291,7 @@ window.AimdppExport = {
 on('viewer.codeCopied', (payload) => {
   const button = copyButtons.get(payload.blockId);
   if (!button) return;
-  flash(button, payload.ok ? '복사됨' : '복사 실패', payload.ok === true, COPIED_MS);
+  flash(button, payload.ok ? t('복사됨') : t('복사 실패'), payload.ok === true, COPIED_MS);
 });
 
 // 링크: 문서 안의 #앵커는 그 자리로 스크롤하고, 나머지는 호스트가 기본 브라우저로 연다.

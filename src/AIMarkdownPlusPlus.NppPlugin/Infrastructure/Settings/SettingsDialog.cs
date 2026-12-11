@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
+using AIMarkdownPlusPlus.Infrastructure.Localization;
 
 namespace AIMarkdownPlusPlus.Infrastructure.Settings
 {
@@ -18,15 +19,44 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
     /// </summary>
     internal sealed class SettingsDialog : Form
     {
-        private static readonly string[] ThemeNames = { "Notepad++ 따라가기", "라이트", "다크" };
-        private static readonly string[] OrientationNames = { "세로", "가로" };
-        private static readonly string[] MarginNames = { "왼쪽", "위", "오른쪽", "아래" };
+        private static string[] ThemeNames => new[]
+        {
+            UiText.T("Notepad++ 따라가기", "Follow Notepad++"),
+            UiText.T("라이트", "Light"),
+            UiText.T("다크", "Dark"),
+        };
+
+        private static string[] OrientationNames => new[]
+        {
+            UiText.T("세로", "Portrait"),
+            UiText.T("가로", "Landscape"),
+        };
+
+        private static string[] MarginNames => new[]
+        {
+            UiText.T("왼쪽", "Left"),
+            UiText.T("위", "Top"),
+            UiText.T("오른쪽", "Right"),
+            UiText.T("아래", "Bottom"),
+        };
+
+        /// <summary>언어 목록의 설정값. 이름(LanguageNames)과 같은 순서다.</summary>
+        private static readonly string[] LanguageCodes = { UiText.Auto, UiText.Korean, UiText.EnglishCode };
+
+        /// <summary>언어 이름은 번역하지 않는다. 그 언어를 쓰는 사람이 읽어야 한다.</summary>
+        private static string[] LanguageNames => new[]
+        {
+            UiText.T("자동 (Windows 표시 언어)", "Automatic (Windows display language)"),
+            "한국어",
+            "English",
+        };
 
         private readonly ComboBox _theme = NewDropDown();
-        private readonly CheckBox _syncScroll = NewCheckBox("스크롤 동기화");
+        private readonly ComboBox _language = NewDropDown();
+        private readonly CheckBox _syncScroll = NewCheckBox(UiText.T("스크롤 동기화", "Synchronize scrolling"));
         private readonly TextBox _extensions = new TextBox { Width = 260 };
-        private readonly CheckBox _includeNewFiles = NewCheckBox("저장 전 새 문서도 미리보기");
-        private readonly CheckBox _remoteImages = NewCheckBox("원격 이미지 표시");
+        private readonly CheckBox _includeNewFiles = NewCheckBox(UiText.T("저장 전 새 문서도 미리보기", "Preview new documents before they are saved"));
+        private readonly CheckBox _remoteImages = NewCheckBox(UiText.T("원격 이미지 표시", "Show remote images"));
         private readonly TextBox _customCss = new TextBox
         {
             Multiline = true,
@@ -41,10 +71,10 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         private readonly ComboBox _orientation = NewDropDown();
         private readonly ComboBox _pageSize = NewDropDown();
         private readonly NumericUpDown[] _margins = new NumericUpDown[4];
-        private readonly CheckBox _openPdf = NewCheckBox("PDF를 내보낸 뒤 열기");
-        private readonly CheckBox _openHtml = NewCheckBox("HTML을 내보낸 뒤 열기");
+        private readonly CheckBox _openPdf = NewCheckBox(UiText.T("PDF를 내보낸 뒤 열기", "Open the PDF after exporting"));
+        private readonly CheckBox _openHtml = NewCheckBox(UiText.T("HTML을 내보낸 뒤 열기", "Open the HTML after exporting"));
 
-        private readonly CheckBox _aiEnabled = NewCheckBox("AI 기능 사용");
+        private readonly CheckBox _aiEnabled = NewCheckBox(UiText.T("AI 기능 사용", "Enable AI features"));
         private readonly ComboBox _provider = NewDropDown();
         private readonly List<string> _providerNames = new List<string>();
 
@@ -66,7 +96,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         private readonly KeyField _claudeKey = new KeyField(PluginSettings.ClaudeProviderName);
         private readonly KeyField _openAiKey = new KeyField(PluginSettings.OpenAiProviderName);
 
-        private readonly Button _check = new Button { Text = "연결 확인", AutoSize = true };
+        private readonly Button _check = new Button { Text = UiText.T("연결 확인", "Check connection"), AutoSize = true };
         private readonly Label _checkStatus = new Label { AutoSize = true, MaximumSize = new Size(320, 0) };
         private readonly IAiConnectionProbe _probe;
         private CancellationTokenSource _checkCancellation;
@@ -103,12 +133,12 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
 
             /// <summary>저장된 키가 없을 때의 글. OpenAI 호환은 키 없이도 쓴다.</summary>
             public string EmptyText => Provider == PluginSettings.OpenAiProviderName
-                ? "저장된 키 없음 (Ollama, LM Studio는 키 없이 씁니다)"
-                : "저장된 키 없음";
+                ? UiText.T("저장된 키 없음 (Ollama, LM Studio는 키 없이 씁니다)", "No key stored (Ollama and LM Studio need none)")
+                : UiText.T("저장된 키 없음", "No key stored");
 
             public TextBox Box { get; } = new TextBox { Width = 260, UseSystemPasswordChar = true };
             public Label Status { get; } = new Label { AutoSize = true, ForeColor = SystemColors.GrayText };
-            public Button Clear { get; } = new Button { Text = "지우기", AutoSize = true };
+            public Button Clear { get; } = new Button { Text = UiText.T("지우기", "Clear"), AutoSize = true };
             public FlowLayoutPanel Row { get; } = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
             public string StoredCipher { get; private set; }
             public bool Cleared { get; private set; }
@@ -148,8 +178,10 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             {
                 bool stored = StoredCipher != null && !Cleared;
                 Status.Text = stored
-                    ? "저장됨 (바꾸려면 새 키를 입력하세요)"
-                    : Cleared && StoredCipher != null ? "확인을 누르면 저장된 키를 지웁니다" : EmptyText;
+                    ? UiText.T("저장됨 (바꾸려면 새 키를 입력하세요)", "Stored (type a new key to replace it)")
+                    : Cleared && StoredCipher != null
+                        ? UiText.T("확인을 누르면 저장된 키를 지웁니다", "The stored key is removed when you press OK")
+                        : EmptyText;
                 Clear.Enabled = stored;
             }
         }
@@ -160,7 +192,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             if (current == null) throw new ArgumentNullException(nameof(current));
             _probe = probe;
 
-            Text = PluginInfo.Name + " 설정";
+            Text = PluginInfo.Name + UiText.T(" 설정", " Settings");
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;
             MaximizeBox = false;
@@ -172,6 +204,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             Padding = new Padding(10);
 
             _theme.Items.AddRange(ThemeNames);
+            _language.Items.AddRange(LanguageNames);
             _orientation.Items.AddRange(OrientationNames);
             foreach (object size in Enum.GetValues(typeof(PdfPageSize))) _pageSize.Items.Add(size.ToString());
             for (int i = 0; i < _margins.Length; i++)
@@ -184,8 +217,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             tabs.TabPages.Add(BuildExportPage());
             tabs.TabPages.Add(BuildAiPage());
 
-            var ok = new Button { Text = "확인", DialogResult = DialogResult.OK, Size = new Size(84, 26) };
-            var cancel = new Button { Text = "취소", DialogResult = DialogResult.Cancel, Size = new Size(84, 26) };
+            var ok = new Button { Text = UiText.T("확인", "OK"), DialogResult = DialogResult.OK, Size = new Size(84, 26) };
+            var cancel = new Button { Text = UiText.T("취소", "Cancel"), DialogResult = DialogResult.Cancel, Size = new Size(84, 26) };
             var buttons = new FlowLayoutPanel
             {
                 FlowDirection = FlowDirection.RightToLeft,
@@ -219,6 +252,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         public void ApplyTo(PluginSettings settings)
         {
             settings.Theme = (ThemeMode)Math.Max(_theme.SelectedIndex, 0);
+            settings.UiLanguage = LanguageCodes[Math.Max(_language.SelectedIndex, 0)];
             settings.SyncScroll = _syncScroll.Checked;
             settings.FileExtensions = _extensions.Text.Trim();
             settings.IncludeNewFiles = _includeNewFiles.Checked;
@@ -285,6 +319,13 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             set { _toolReadLines.Value = value; }
         }
 
+        /// <summary>테스트용: 고른 화면 언어("auto", "ko", "en").</summary>
+        internal string LanguageValue
+        {
+            get { return LanguageCodes[Math.Max(_language.SelectedIndex, 0)]; }
+            set { _language.SelectedIndex = Math.Max(Array.IndexOf(LanguageCodes, value), 0); }
+        }
+
         /// <summary>테스트용: AI가 읽을 확장자 입력란.</summary>
         internal string ToolExtensionsText
         {
@@ -323,7 +364,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             };
 
             _check.Enabled = false;
-            ShowCheck("확인하는 중…", null);
+            ShowCheck(UiText.T("확인하는 중…", "Checking…"), null);
 
             AiConnectionResult result;
             try
@@ -333,7 +374,12 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             catch (Exception ex)
             {
                 Logger.Error("Connection check failed unexpectedly", ex);
-                result = new AiConnectionResult { Message = "확인하지 못했습니다. 자세한 내용은 로그를 확인해 주세요." };
+                result = new AiConnectionResult
+                {
+                    Message = UiText.T(
+                        "확인하지 못했습니다. 자세한 내용은 로그를 확인해 주세요.",
+                        "The check did not finish. See the log for details."),
+                };
             }
 
             if (IsDisposed || cancellation.IsCancellationRequested) return;
@@ -393,6 +439,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         private void Fill(PluginSettings settings)
         {
             _theme.SelectedIndex = (int)settings.Theme;
+            _language.SelectedIndex = Math.Max(Array.IndexOf(LanguageCodes, settings.UiLanguage ?? UiText.Auto), 0);
             _syncScroll.Checked = settings.SyncScroll;
             _extensions.Text = settings.FileExtensions ?? "";
             _includeNewFiles.Checked = settings.IncludeNewFiles;
@@ -415,11 +462,11 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             _aiEnabled.Checked = settings.AiEnabled;
 
             _providerNames.Add("");
-            _provider.Items.Add("선택 안 함");
+            _provider.Items.Add(UiText.T("선택 안 함", "None"));
             _providerNames.Add(PluginSettings.ClaudeProviderName);
             _provider.Items.Add("Claude (Anthropic)");
             _providerNames.Add(PluginSettings.OpenAiProviderName);
-            _provider.Items.Add("OpenAI 호환 (Ollama, LM Studio, OpenAI)");
+            _provider.Items.Add(UiText.T("OpenAI 호환 (Ollama, LM Studio, OpenAI)", "OpenAI-compatible (Ollama, LM Studio, OpenAI)"));
             string provider = settings.AiProvider ?? "";
             if (!_providerNames.Contains(provider))
             {
@@ -447,15 +494,23 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         private TabPage BuildGeneralPage()
         {
             TableLayoutPanel grid = NewGrid();
-            AddRow(grid, "테마", _theme);
+            AddRow(grid, UiText.T("테마", "Theme"), _theme);
+            AddRow(grid, UiText.T("언어", "Language"), _language);
+            AddRow(grid, null, NewHint(UiText.T(
+                "Notepad++를 다시 시작하면 적용됩니다 (메뉴 이름이 시작할 때 정해집니다).",
+                "Takes effect after you restart Notepad++ (menu names are set at startup).")));
             AddRow(grid, null, _syncScroll);
-            AddRow(grid, "미리보기할 확장자", _extensions);
-            AddRow(grid, null, NewHint("쉼표로 구분합니다 (예: md, markdown). 비워 두면 모든 파일을 미리보기합니다."));
+            AddRow(grid, UiText.T("미리보기할 확장자", "Extensions to preview"), _extensions);
+            AddRow(grid, null, NewHint(UiText.T(
+                "쉼표로 구분합니다 (예: md, markdown). 비워 두면 모든 파일을 미리보기합니다.",
+                "Separate them with commas (for example: md, markdown). Leave it empty to preview every file.")));
             AddRow(grid, null, _includeNewFiles);
             AddRow(grid, null, _remoteImages);
-            AddRow(grid, null, NewHint("켜면 문서의 http, https 이미지를 인터넷에서 받아 옵니다. 꺼 두면 외부로 나가는 요청이 없습니다."));
-            AddRow(grid, "사용자 CSS", _customCss);
-            return NewPage("일반", grid);
+            AddRow(grid, null, NewHint(UiText.T(
+                "켜면 문서의 http, https 이미지를 인터넷에서 받아 옵니다. 꺼 두면 외부로 나가는 요청이 없습니다.",
+                "When on, http and https images in the document are fetched from the internet. When off, nothing leaves this PC.")));
+            AddRow(grid, UiText.T("사용자 CSS", "Custom CSS"), _customCss);
+            return NewPage(UiText.T("일반", "General"), grid);
         }
 
         private TabPage BuildExportPage()
@@ -473,37 +528,45 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             }
 
             TableLayoutPanel grid = NewGrid();
-            AddRow(grid, "PDF 방향", _orientation);
-            AddRow(grid, "PDF 용지", _pageSize);
-            AddRow(grid, "PDF 여백 (mm)", margins);
+            AddRow(grid, UiText.T("PDF 방향", "PDF orientation"), _orientation);
+            AddRow(grid, UiText.T("PDF 용지", "PDF paper size"), _pageSize);
+            AddRow(grid, UiText.T("PDF 여백 (mm)", "PDF margins (mm)"), margins);
             AddRow(grid, null, _openPdf);
             AddRow(grid, null, _openHtml);
-            return NewPage("내보내기", grid);
+            return NewPage(UiText.T("내보내기", "Export"), grid);
         }
 
         private TabPage BuildAiPage()
         {
             TableLayoutPanel grid = NewGrid();
             AddRow(grid, null, _aiEnabled);
-            AddRow(grid, null, NewHint(
+            AddRow(grid, null, NewHint(UiText.T(
                 "켜면 채팅 패널과 작업 폴더 메뉴가 생깁니다.\r\n" +
-                "작업 폴더는 자주 바뀌므로 여기에 두지 않습니다. 플러그인 메뉴나 채팅 패널에서 지정합니다."));
+                "작업 폴더는 자주 바뀌므로 여기에 두지 않습니다. 플러그인 메뉴나 채팅 패널에서 지정합니다.",
+                "When on, the chat panel and the work folder menu commands appear.\r\n" +
+                "The work folder changes often, so it is not set here. Set it from the plugin menu or the chat panel.")));
 
-            AddRow(grid, "AI 공급자", _provider);
+            AddRow(grid, UiText.T("AI 공급자", "AI provider"), _provider);
 
             // Claude
-            AddRow(grid, "API 키", _claudeKey.Row, _claudeRows);
+            AddRow(grid, UiText.T("API 키", "API key"), _claudeKey.Row, _claudeRows);
             AddRow(grid, null, _claudeKey.Status, _claudeRows);
-            AddRow(grid, "모델", _claudeModel, _claudeRows);
-            AddRow(grid, null, NewHint("기본 " + PluginSettings.DefaultClaudeModel + ". [연결 확인]으로 목록을 불러 고를 수 있습니다."), _claudeRows);
+            AddRow(grid, UiText.T("모델", "Model"), _claudeModel, _claudeRows);
+            AddRow(grid, null, NewHint(UiText.T(
+                "기본 " + PluginSettings.DefaultClaudeModel + ". [연결 확인]으로 목록을 불러 고를 수 있습니다.",
+                "Default: " + PluginSettings.DefaultClaudeModel + ". Use [Check connection] to load the list and pick one.")), _claudeRows);
 
             // OpenAI 호환
-            AddRow(grid, "엔드포인트", _openAiBaseUrl, _openAiRows);
-            AddRow(grid, null, NewHint("/v1까지 적습니다. LM Studio는 :1234/v1, OpenAI는 https://api.openai.com/v1"), _openAiRows);
-            AddRow(grid, "API 키", _openAiKey.Row, _openAiRows);
+            AddRow(grid, UiText.T("엔드포인트", "Endpoint"), _openAiBaseUrl, _openAiRows);
+            AddRow(grid, null, NewHint(UiText.T(
+                "/v1까지 적습니다. LM Studio는 :1234/v1, OpenAI는 https://api.openai.com/v1",
+                "Include /v1. LM Studio uses :1234/v1, OpenAI uses https://api.openai.com/v1")), _openAiRows);
+            AddRow(grid, UiText.T("API 키", "API key"), _openAiKey.Row, _openAiRows);
             AddRow(grid, null, _openAiKey.Status, _openAiRows);
-            AddRow(grid, "모델", _openAiModel, _openAiRows);
-            AddRow(grid, null, NewHint("Ollama는 `ollama pull 모델이름`으로 먼저 받아 둡니다."), _openAiRows);
+            AddRow(grid, UiText.T("모델", "Model"), _openAiModel, _openAiRows);
+            AddRow(grid, null, NewHint(UiText.T(
+                "Ollama는 `ollama pull 모델이름`으로 먼저 받아 둡니다.",
+                "With Ollama, pull the model first: `ollama pull <model>`.")), _openAiRows);
 
             _check.Click += async (sender, e) => await CheckConnectionAsync();
             var checkRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0), WrapContents = false };
@@ -513,14 +576,20 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             checkRow.Controls.Add(_checkStatus);
             AddRow(grid, null, checkRow, _checkRows);
 
-            AddRow(grid, "AI가 읽을 확장자", _toolExtensions);
-            AddRow(grid, null, NewHint("작업 폴더에서 AI가 찾아보고 읽을 파일입니다. 쉼표로 구분합니다.\r\n비우면 기본값(" + PluginSettings.DefaultToolFileExtensions + ")을 씁니다."));
-            AddRow(grid, "한 번에 읽을 줄 수", _toolReadLines);
-            AddRow(grid, null, NewHint("기본 " + PluginSettings.DefaultToolReadLines.ToString("N0") + "줄. 더 긴 파일은 AI가 이어서 읽습니다. 크게 하면 한 번에 보내는 내용이 늘어 요금도 늘어납니다."));
+            AddRow(grid, UiText.T("AI가 읽을 확장자", "Extensions the AI may read"), _toolExtensions);
+            AddRow(grid, null, NewHint(UiText.T(
+                "작업 폴더에서 AI가 찾아보고 읽을 파일입니다. 쉼표로 구분합니다.\r\n비우면 기본값(" + PluginSettings.DefaultToolFileExtensions + ")을 씁니다.",
+                "The files the AI may search and read in the work folder. Separate them with commas.\r\nLeave it empty to use the default (" + PluginSettings.DefaultToolFileExtensions + ").")));
+            AddRow(grid, UiText.T("한 번에 읽을 줄 수", "Lines read at a time"), _toolReadLines);
+            AddRow(grid, null, NewHint(UiText.T(
+                "기본 " + PluginSettings.DefaultToolReadLines.ToString("N0") + "줄. 더 긴 파일은 AI가 이어서 읽습니다. 크게 하면 한 번에 보내는 내용이 늘어 요금도 늘어납니다.",
+                "Default: " + PluginSettings.DefaultToolReadLines.ToString("N0") + " lines. The AI reads longer files in further steps. A larger value sends more at once, which costs more.")));
 
-            AddRow(grid, null, NewHint(
+            AddRow(grid, null, NewHint(UiText.T(
                 "키는 이 PC의 Windows 계정으로 암호화해 저장하고 다시 보여주지 않습니다. 다른 PC에서는 다시 입력해야 합니다.\r\n" +
-                "질문과 붙인 내용은 고른 서버로 전송됩니다. localhost 서버는 이 PC 밖으로 나가지 않습니다."));
+                "질문과 붙인 내용은 고른 서버로 전송됩니다. localhost 서버는 이 PC 밖으로 나가지 않습니다.",
+                "Keys are encrypted with this PC's Windows account and never shown again. On another PC you have to type them again.\r\n" +
+                "Your questions and whatever you attach are sent to the server you chose. A localhost server never leaves this PC.")));
             return NewPage("AI", grid);
         }
 

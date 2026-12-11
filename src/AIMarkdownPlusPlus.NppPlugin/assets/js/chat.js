@@ -4,6 +4,7 @@
 // 답 안의 이미지는 불러오지 않는다(AI가 만든 주소로 내용이 새는 것을 막는다). 링크는 호스트가 기본 브라우저로 연다.
 import { on, post } from './bridge.js';
 import { codeButton, enhanceCodeBlocks, flash, toFragment } from './content.js';
+import { t } from './i18n.js';
 
 const RESULT_MS = 1500;
 
@@ -65,10 +66,10 @@ function button(text, type) {
 // ── 작업 폴더 ────────────────────────────────────────────────────────────
 
 function countText(payload) {
-  if (payload.scanning) return '파일을 세는 중...';
-  if (payload.documentCount === null || payload.documentCount === undefined) return '파일 수를 알 수 없음';
-  if (payload.truncated) return '파일 20,000개 이상';
-  return '문서 ' + payload.documentCount + '개 · 전체 파일 ' + payload.fileCount + '개';
+  if (payload.scanning) return t('파일을 세는 중...');
+  if (payload.documentCount === null || payload.documentCount === undefined) return t('파일 수를 알 수 없음');
+  if (payload.truncated) return t('파일 20,000개 이상');
+  return t('문서 {0}개 · 전체 파일 {1}개', payload.documentCount, payload.fileCount);
 }
 
 function renderWorkspace(payload) {
@@ -80,27 +81,27 @@ function renderWorkspace(payload) {
     const title = element('div', 'workspace-title');
     title.append(element('span', 'folder-icon'), element('span', 'workspace-name', payload.name));
     const actions = element('span', 'workspace-actions');
-    actions.append(button('폴더 창에서 보기', 'chat.revealWorkspace'), button('변경', 'chat.pickWorkspace'));
+    actions.append(button(t('폴더 창에서 보기'), 'chat.revealWorkspace'), button(t('변경'), 'chat.pickWorkspace'));
     title.append(actions);
 
     const path = element('div', 'workspace-path', payload.path);
     path.title = payload.path;
     workspace.append(title, path, element('div', 'workspace-count', countText(payload)));
-    workspaceHint = '작업 폴더가 준비됐습니다.';
+    workspaceHint = t('작업 폴더가 준비됐습니다.');
     return;
   }
 
   if (state === 'missing') {
-    const message = element('div', 'workspace-problem', '폴더를 찾을 수 없습니다: ' + payload.path);
+    const message = element('div', 'workspace-problem', t('폴더를 찾을 수 없습니다: {0}', payload.path));
     message.title = payload.path;
-    workspace.append(message, button('다시 지정', 'chat.pickWorkspace'));
+    workspace.append(message, button(t('다시 지정'), 'chat.pickWorkspace'));
     workspaceHint = '';
     return;
   }
 
   workspace.append(
-    element('div', 'workspace-intro', '작업 폴더를 지정하면 그 폴더의 문서를 상대로 대화할 수 있습니다.'),
-    button('작업 폴더 지정', 'chat.pickWorkspace'));
+    element('div', 'workspace-intro', t('작업 폴더를 지정하면 그 폴더의 문서를 상대로 대화할 수 있습니다.')),
+    button(t('작업 폴더 지정'), 'chat.pickWorkspace'));
   workspaceHint = '';
 }
 
@@ -117,15 +118,15 @@ function statusOf(turn, thinking) {
   switch (turn.state) {
     case 'streaming':
       if (turn.html || turn.text) return '';
-      return thinking ? '생각하는 중...' : '답변을 기다리는 중...';
+      return thinking ? t('생각하는 중...') : t('답변을 기다리는 중...');
     case 'max-tokens':
-      return '답변이 길어 중간에 끊겼습니다.';
+      return t('답변이 길어 중간에 끊겼습니다.');
     case 'refused':
-      return '모델이 이 요청에 답하지 않았습니다.';
+      return t('모델이 이 요청에 답하지 않았습니다.');
     case 'cancelled':
-      return '중단됨';
+      return t('중단됨');
     case 'error':
-      return turn.error || '요청을 처리하지 못했습니다.';
+      return turn.error || t('요청을 처리하지 못했습니다.');
     default:
       return turn.toolLimit || '';
   }
@@ -146,8 +147,8 @@ function blockImages(root) {
     img.removeAttribute('src');
     img.removeAttribute('srcset');
     img.dataset.blocked = '';
-    img.title = '채팅에서는 이미지를 불러오지 않습니다' + (src ? ': ' + src : '');
-    if (!img.getAttribute('alt')) img.alt = '이미지 (표시 안 함)';
+    img.title = t('채팅에서는 이미지를 불러오지 않습니다') + (src ? ': ' + src : '');
+    if (!img.getAttribute('alt')) img.alt = t('이미지 (표시 안 함)');
   }
 }
 
@@ -157,10 +158,11 @@ function codeActions(turnId) {
     const index = Number(block.code.dataset.code);
     if (!Number.isInteger(index)) return;
     for (const [mode, label] of [['copy', '복사'], ['insert', '삽입'], ['replace', '교체']]) {
-      const action = codeButton(label, () => post('chat.code', { id: turnId, block: index, mode }));
+      const action = codeButton(t(label), () => post('chat.code', { id: turnId, block: index, mode }));
       action.dataset.mode = mode;
       action.dataset.block = String(index);
-      action.title = mode === 'insert' ? '에디터의 커서 위치에 넣습니다' : mode === 'replace' ? '에디터에서 선택한 영역을 바꿉니다' : '';
+      action.title = mode === 'insert' ? t('에디터의 커서 위치에 넣습니다')
+        : mode === 'replace' ? t('에디터에서 선택한 영역을 바꿉니다') : '';
       toolbar.appendChild(action);
     }
   };
@@ -188,7 +190,8 @@ function renderTools(turnId) {
     if (box.open) openTools.add(turnId); else openTools.delete(turnId);
   });
   const errors = calls.filter((call) => call.error).length;
-  box.append(element('summary', null, '도구 ' + calls.length + '번' + (errors > 0 ? ' · 실패 ' + errors : '')));
+  box.append(element('summary', null,
+    t('도구 {0}번', calls.length) + (errors > 0 ? t(' · 실패 {0}', errors) : '')));
 
   const list = element('ol', 'tool-list');
   (toolsByTurn.get(turnId) || []).forEach((call, index) => {
@@ -201,7 +204,7 @@ function renderTools(turnId) {
       call.refs.forEach((ref, refIndex) => {
         const link = element('button', 'tool-ref', ref.label);
         link.type = 'button';
-        link.title = 'Notepad++에서 열기';
+        link.title = t('Notepad++에서 열기');
         link.dataset.index = String(index);
         link.dataset.ref = String(refIndex);
         refs.append(link);
@@ -214,6 +217,7 @@ function renderTools(turnId) {
   return box;
 }
 
+// 값은 사전의 열쇠다. 화면에 넣을 때 t()를 거친다.
 const CHANGE_STATES = { pending: '', applied: '적용함', rejected: '거절함', failed: '적용 못 함', reverted: '되돌림' };
 
 /** 다시 적용할 수 있는 상태. */
@@ -252,13 +256,13 @@ function renderProposals(turnId) {
     const card = element('div', 'proposal');
 
     const head = element('div', 'proposal-head');
-    head.append(element('span', 'proposal-title', '📝 변경안 · 파일 ' + proposal.files.length + '개'));
+    head.append(element('span', 'proposal-title', t('📝 변경안 · 파일 {0}개', proposal.files.length)));
     if (open) {
-      head.append(proposalButton('모두 적용', 'apply', callIndex, -1));
-      if (undecided) head.append(proposalButton('모두 거절', 'reject', callIndex, -1));
+      head.append(proposalButton(t('모두 적용'), 'apply', callIndex, -1));
+      if (undecided) head.append(proposalButton(t('모두 거절'), 'reject', callIndex, -1));
     }
-    if (applied) head.append(proposalButton('되돌리기', 'revert', callIndex, -1));
-    head.append(proposalButton('비교', 'diff', callIndex, -1));
+    if (applied) head.append(proposalButton(t('되돌리기'), 'revert', callIndex, -1));
+    head.append(proposalButton(t('비교'), 'diff', callIndex, -1));
     card.append(head);
     if (proposal.summary) card.append(element('div', 'proposal-summary', proposal.summary));
 
@@ -268,16 +272,16 @@ function renderProposals(turnId) {
       item.dataset.state = file.state;
       const row = element('div', 'proposal-row');
       row.append(element('span', 'proposal-path', file.path));
-      if (file.created) row.append(element('span', 'proposal-new', '새 파일'));
+      if (file.created) row.append(element('span', 'proposal-new', t('새 파일')));
       row.append(element('span', 'proposal-count', '+' + file.added + ' −' + file.removed));
-      if (CHANGE_STATES[file.state]) row.append(element('span', 'proposal-state', CHANGE_STATES[file.state]));
+      if (CHANGE_STATES[file.state]) row.append(element('span', 'proposal-state', t(CHANGE_STATES[file.state])));
       if (canApply(file.state)) {
-        row.append(proposalButton(file.state === 'pending' ? '적용' : '다시 적용', 'apply', callIndex, fileIndex));
+        row.append(proposalButton(t(file.state === 'pending' ? '적용' : '다시 적용'), 'apply', callIndex, fileIndex));
       }
       if (file.state === 'pending' || file.state === 'failed') {
-        row.append(proposalButton('거절', 'reject', callIndex, fileIndex));
+        row.append(proposalButton(t('거절'), 'reject', callIndex, fileIndex));
       }
-      row.append(proposalButton('비교', 'diff', callIndex, fileIndex));
+      row.append(proposalButton(t('비교'), 'diff', callIndex, fileIndex));
       item.append(row);
       // 실패한 까닭, 되돌리지 못한 까닭("적용함 · ...")을 보인다.
       if ((file.state === 'failed' || (file.state === 'applied' && file.message.indexOf(' · ') > 0)) && file.message) {
@@ -285,10 +289,10 @@ function renderProposals(turnId) {
       }
 
       const preview = element('details', 'proposal-preview');
-      preview.append(element('summary', null, '미리 보기'));
+      preview.append(element('summary', null, t('미리 보기')));
       const pre = element('pre', 'diff');
       for (const line of (file.preview || '').split('\n')) pre.append(diffLine(line));
-      if (file.truncated) pre.append(element('span', 'diff-more', '… 나머지는 [비교]로 봅니다.\n'));
+      if (file.truncated) pre.append(element('span', 'diff-more', t('… 나머지는 [비교]로 봅니다.\n')));
       preview.append(pre);
       item.append(preview);
       list.append(item);
@@ -312,10 +316,11 @@ function renderTurn(node, turn, thinking, isLast) {
     for (const attachment of turn.attachments || []) {
       if (attachment.kind === 'changes') {
         // 변경안을 적용·거절한 결과를 이 질문과 함께 AI에게 알렸다.
-        node.append(element('div', 'turn-attachment', '🔁 변경안 결과를 함께 보냄'));
+        node.append(element('div', 'turn-attachment', t('🔁 변경안 결과를 함께 보냄')));
         continue;
       }
-      const label = (attachment.kind === 'selection' ? '선택 영역 · ' : '') + attachment.name + ' (' + attachment.lines + '줄)';
+      const label = (attachment.kind === 'selection' ? t('선택 영역 · ') : '') +
+        t('{0} ({1}줄)', attachment.name, attachment.lines);
       node.append(element('div', 'turn-attachment', '📎 ' + label));
     }
   } else {
@@ -340,16 +345,16 @@ function renderTurn(node, turn, thinking, isLast) {
   }
   if (turn.role !== 'user' && isLast !== false) {
     if (canRetry(turn.state)) {
-      const retry = button('다시 시도', 'chat.retry');
+      const retry = button(t('다시 시도'), 'chat.retry');
       retry.classList.add('retry');
       node.append(retry);
     } else if (turn.state === 'max-tokens') {
-      const more = button('이어서', 'chat.continue');
+      const more = button(t('이어서'), 'chat.continue');
       more.classList.add('retry');
       node.append(more);
     } else if (turn.toolLimit) {
       // 도구 호출 상한에 닿아 멈췄다. 계속할지 사용자가 정한다. Design Ref: workspace-chat §15.7
-      const more = button('계속', 'chat.continueTools');
+      const more = button(t('계속'), 'chat.continueTools');
       more.classList.add('retry');
       node.append(more);
     }
@@ -374,7 +379,7 @@ function addTurn(turn, isLast) {
 
 function refreshEmpty() {
   empty.hidden = turns.children.length > 0;
-  empty.textContent = chat.ready ? (workspaceHint ? workspaceHint + ' ' : '') + '무엇이든 물어보세요.' : workspaceHint;
+  empty.textContent = chat.ready ? (workspaceHint ? workspaceHint + ' ' : '') + t('무엇이든 물어보세요.') : workspaceHint;
   refreshHistory();
 }
 
@@ -393,7 +398,7 @@ function refreshHistory() {
 
   conversationList.textContent = '';
   if (!saved) {
-    const option = element('option', null, '새 대화');
+    const option = element('option', null, t('새 대화'));
     option.value = conversations.currentId || '';
     conversationList.append(option);
   }
@@ -417,9 +422,11 @@ const QUICK_TASKS = [
   ['형식 통일', '작업 폴더의 Markdown 문서들의 형식(제목 단계, 목록 기호, 빈 줄)을 하나로 맞추는 변경안을 만들어 줘. 먼저 어떤 규칙으로 맞출지 알려 줘.'],
   ['요약 문서 만들기', '작업 폴더의 문서들을 읽고 핵심을 정리한 요약 문서를 새 파일 요약.md로 만드는 변경안을 만들어 줘.'],
 ];
-for (const [label, prompt] of QUICK_TASKS) {
-  const chip = element('button', 'quick-task', label);
+for (const [label, task] of QUICK_TASKS) {
+  const chip = element('button', 'quick-task', t(label));
   chip.type = 'button';
+  // 이름과 입력창에 넣을 글은 쓸 때 번역한다. 언어는 시작할 때 정해지므로 한 번만 꺼내도 된다.
+  const prompt = t(task);
   chip.title = prompt;
   chip.addEventListener('click', () => {
     input.value = prompt;
@@ -440,12 +447,12 @@ function refreshComposer() {
   refreshQuickTasks();
 
   setup.hidden = ready || chat.ready === null;
-  setupText.textContent = REASONS[chat.reason] || 'AI 공급자를 설정해 주세요.';
+  setupText.textContent = t(REASONS[chat.reason] || 'AI 공급자를 설정해 주세요.');
 
   input.disabled = !ready;
   attachDocument.disabled = !ready;
   attachSelection.disabled = !ready;
-  send.textContent = chat.busy ? '중단' : '보내기';
+  send.textContent = chat.busy ? t('중단') : t('보내기');
   send.disabled = chat.busy ? false : (!ready || waitingForHost || input.value.trim() === '');
   hint.textContent = ready ? [chat.provider, chat.model].filter(Boolean).join(' · ') : '';
   refreshEmpty();
@@ -606,8 +613,8 @@ on('chat.codeResult', (payload) => {
   const target = node.querySelector(
     '.code-copy[data-block="' + Number(payload.block) + '"][data-mode="' + String(payload.mode).replace(/[^a-z]/g, '') + '"]');
   if (!target) return;
-  const done = { copy: '복사됨', insert: '삽입됨', replace: '교체됨' }[payload.mode] || '완료';
-  flash(target, payload.ok ? done : (payload.message || '실패'), payload.ok === true, RESULT_MS * (payload.ok ? 1 : 2));
+  const done = t({ copy: '복사됨', insert: '삽입됨', replace: '교체됨' }[payload.mode] || '완료');
+  flash(target, payload.ok ? done : (payload.message || t('실패')), payload.ok === true, RESULT_MS * (payload.ok ? 1 : 2));
 });
 
 // 답 안의 링크: 패널은 다른 주소로 이동하지 않는다. 호스트가 기본 브라우저로 연다(http, https, mailto만).

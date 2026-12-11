@@ -1,4 +1,5 @@
 using AIMarkdownPlusPlus.Core.Providers;
+using AIMarkdownPlusPlus.Infrastructure.Localization;
 
 namespace AIMarkdownPlusPlus.Chat
 {
@@ -42,23 +43,33 @@ namespace AIMarkdownPlusPlus.Chat
         /// <summary>도구 호출이 상한에 닿아 멈춘 답 아래의 안내. [계속]이 함께 붙는다. Design Ref: workspace-chat §15.7</summary>
         public static string ToolLimitReached(int calls)
         {
-            return "도구 호출 상한(질문 하나에 " + calls + "번 또는 읽은 양 30만 자)에 닿아 멈췄습니다. 계속할까요?";
+            return UiText.T(
+                "도구 호출 상한(질문 하나에 " + calls + "번 또는 읽은 양 30만 자)에 닿아 멈췄습니다. 계속할까요?",
+                "Stopped at the tool call limit (" + calls + " calls per question, or 300,000 characters read). Continue?");
         }
 
         /// <summary>[계속]을 누르면 보내는 질문. 상한은 새로 센다.</summary>
-        public const string ContinueToolsPrompt = "도구 호출 상한 때문에 멈춘 작업을 이어서 해 주세요. 이미 읽은 것은 다시 읽지 않아도 됩니다.";
+        public static string ContinueToolsPrompt => UiText.T(
+            "도구 호출 상한 때문에 멈춘 작업을 이어서 해 주세요. 이미 읽은 것은 다시 읽지 않아도 됩니다.",
+            "Please carry on with the work that stopped at the tool call limit. You need not read again what you have already read.");
 
         /// <summary>
         /// 길이 한도에서 끊긴 답을 이어 받을 때 보내는 질문. 지금의 모델은 답을 앞에서 채워 주는 방식(prefill)을 받지 않으므로
         /// 보통의 질문으로 부탁한다. 화면에도 질문으로 보인다.
         /// </summary>
-        public const string ContinuePrompt = "앞의 답이 길이 한도에서 끊겼습니다. 끊긴 곳부터 이어서 써 주세요.";
+        public static string ContinuePrompt => UiText.T(
+            "앞의 답이 길이 한도에서 끊겼습니다. 끊긴 곳부터 이어서 써 주세요.",
+            "The previous answer was cut off at the length limit. Please continue from where it stopped.");
 
         public static string Notice(string host)
         {
-            return "질문과 함께 붙인 문서 내용이 " + host + "(으)로 전송됩니다.\r\n" +
-                   "회사 문서를 보내도 되는지는 사내 정책을 확인해 주세요.\r\n\r\n" +
-                   "계속할까요?";
+            return UiText.T(
+                "질문과 함께 붙인 문서 내용이 " + host + "(으)로 전송됩니다.\r\n" +
+                "회사 문서를 보내도 되는지는 사내 정책을 확인해 주세요.\r\n\r\n" +
+                "계속할까요?",
+                "Your question and whatever you attach to it are sent to " + host + ".\r\n" +
+                "Check your organization's policy before sending work documents.\r\n\r\n" +
+                "Continue?");
         }
 
         /// <summary>실패를 사용자에게 보일 말로 바꾼다.</summary>
@@ -67,43 +78,53 @@ namespace AIMarkdownPlusPlus.Chat
         {
             if (local && error.Kind == ProviderErrorKind.Network)
             {
-                return "로컬 AI 서버에 연결하지 못했습니다. Ollama(또는 LM Studio)가 실행 중인지, 설정의 엔드포인트 주소가 맞는지 확인해 주세요.";
+                return UiText.T(
+                    "로컬 AI 서버에 연결하지 못했습니다. Ollama(또는 LM Studio)가 실행 중인지, 설정의 엔드포인트 주소가 맞는지 확인해 주세요.",
+                    "Could not reach the local AI server. Check that Ollama (or LM Studio) is running and that the endpoint in the settings is right.");
             }
             if (local && error.Kind == ProviderErrorKind.ModelNotFound)
             {
-                return "모델을 찾을 수 없습니다. Ollama라면 먼저 `ollama pull 모델이름`으로 받아 두고, 설정에서 [연결 확인]으로 모델을 골라 주세요.";
+                return UiText.T(
+                    "모델을 찾을 수 없습니다. Ollama라면 먼저 `ollama pull 모델이름`으로 받아 두고, 설정에서 [연결 확인]으로 모델을 골라 주세요.",
+                    "The model was not found. With Ollama, pull it first (`ollama pull <model>`), then pick the model with [Check connection] in the settings.");
             }
 
             switch (error.Kind)
             {
                 case ProviderErrorKind.Auth:
                     return error.StatusCode == 403 || error.ErrorType == "permission_error"
-                        ? "이 키로는 이 모델이나 기능을 쓸 수 없습니다."
-                        : "API 키가 올바르지 않습니다. 설정에서 확인해 주세요.";
+                        ? UiText.T("이 키로는 이 모델이나 기능을 쓸 수 없습니다.", "This key cannot use this model or feature.")
+                        : UiText.T("API 키가 올바르지 않습니다. 설정에서 확인해 주세요.", "The API key is not valid. Check it in the settings.");
                 case ProviderErrorKind.Billing:
-                    return "결제 또는 크레딧 문제로 요청이 거절됐습니다.";
+                    return UiText.T("결제 또는 크레딧 문제로 요청이 거절됐습니다.", "The request was refused because of a billing or credit problem.");
                 case ProviderErrorKind.ModelNotFound:
-                    return "모델을 찾을 수 없습니다. 설정에서 모델을 확인해 주세요.";
+                    return UiText.T("모델을 찾을 수 없습니다. 설정에서 모델을 확인해 주세요.", "The model was not found. Check the model in the settings.");
                 case ProviderErrorKind.TooLarge:
-                    return "보내는 내용이 너무 큽니다. 내용을 줄이거나 새 대화를 시작해 주세요.";
+                    return UiText.T(
+                        "보내는 내용이 너무 큽니다. 내용을 줄이거나 새 대화를 시작해 주세요.",
+                        "What you are sending is too large. Send less, or start a new conversation.");
                 case ProviderErrorKind.InvalidRequest:
-                    return "요청이 거절됐습니다." + Detail(error.ServerMessage);
+                    return UiText.T("요청이 거절됐습니다.", "The request was refused.") + Detail(error.ServerMessage);
                 case ProviderErrorKind.ToolsUnsupported:
                     return ToolsUnsupported(null);
                 case ProviderErrorKind.RateLimit:
                     return error.ErrorCode == "enforced_spend_limit_reached"
-                        ? "이번 달 사용 한도에 도달해 요청이 거절됐습니다."
-                        : "요청이 너무 많습니다. 잠시 뒤 다시 시도해 주세요.";
+                        ? UiText.T(
+                            "이번 달 사용 한도에 도달해 요청이 거절됐습니다.",
+                            "The request was refused: this month's spending limit has been reached.")
+                        : UiText.T("요청이 너무 많습니다. 잠시 뒤 다시 시도해 주세요.", "Too many requests. Try again in a moment.");
                 case ProviderErrorKind.Overloaded:
-                    return "AI 서비스가 혼잡합니다. 잠시 뒤 다시 시도해 주세요.";
+                    return UiText.T("AI 서비스가 혼잡합니다. 잠시 뒤 다시 시도해 주세요.", "The AI service is busy. Try again in a moment.");
                 case ProviderErrorKind.Network:
-                    return "서버에 연결하지 못했거나 연결이 끊겼습니다. 네트워크와 프록시를 확인해 주세요.";
+                    return UiText.T(
+                        "서버에 연결하지 못했거나 연결이 끊겼습니다. 네트워크와 프록시를 확인해 주세요.",
+                        "Could not reach the server, or the connection dropped. Check your network and proxy.");
                 case ProviderErrorKind.Timeout:
-                    return "서버의 응답이 없어 중단했습니다. 잠시 뒤 다시 시도해 주세요.";
+                    return UiText.T("서버의 응답이 없어 중단했습니다. 잠시 뒤 다시 시도해 주세요.", "Gave up waiting for the server. Try again in a moment.");
                 case ProviderErrorKind.Server:
-                    return "AI 서비스에 문제가 있습니다. 잠시 뒤 다시 시도해 주세요.";
+                    return UiText.T("AI 서비스에 문제가 있습니다. 잠시 뒤 다시 시도해 주세요.", "Something is wrong with the AI service. Try again in a moment.");
                 default:
-                    return "서버의 응답을 이해하지 못했습니다.";
+                    return UiText.T("서버의 응답을 이해하지 못했습니다.", "Could not make sense of the server's reply.");
             }
         }
 
@@ -112,9 +133,14 @@ namespace AIMarkdownPlusPlus.Chat
         /// </summary>
         public static string ToolsUnsupported(string model)
         {
-            return "이 모델" + (string.IsNullOrEmpty(model) ? "" : "(" + model + ")") + "은 도구 호출을 지원하지 않아, " +
-                   "작업 폴더의 파일을 찾아보거나 고치지 않고 대화로만 답했습니다. 파일 작업을 하려면 도구를 지원하는 모델" +
-                   "(Ollama라면 qwen2.5, qwen3, llama3.1 등)을 설정에서 골라 주세요.";
+            string name = string.IsNullOrEmpty(model) ? "" : "(" + model + ")";
+            return UiText.T(
+                "이 모델" + name + "은 도구 호출을 지원하지 않아, " +
+                "작업 폴더의 파일을 찾아보거나 고치지 않고 대화로만 답했습니다. 파일 작업을 하려면 도구를 지원하는 모델" +
+                "(Ollama라면 qwen2.5, qwen3, llama3.1 등)을 설정에서 골라 주세요.",
+                "This model" + name + " does not support tool calls, so it answered from the conversation alone, " +
+                "without looking through or changing files in the work folder. To work on files, pick a model that supports tools " +
+                "(with Ollama: qwen2.5, qwen3, llama3.1 and the like) in the settings.");
         }
 
         private static string Detail(string serverMessage)

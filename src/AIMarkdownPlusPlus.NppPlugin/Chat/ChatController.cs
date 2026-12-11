@@ -11,6 +11,7 @@ using AIMarkdownPlusPlus.Core.Tasks;
 using AIMarkdownPlusPlus.Core.Workspace;
 using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
+using AIMarkdownPlusPlus.Infrastructure.Localization;
 using AIMarkdownPlusPlus.Infrastructure.Markdown;
 using AIMarkdownPlusPlus.Infrastructure.Modules;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
@@ -38,6 +39,9 @@ namespace AIMarkdownPlusPlus.Chat
         /// <summary>질문 하나에 부를 수 있는 도구 수와 도구 결과의 합계. Design Ref: workspace-chat §15.1</summary>
         internal const int MaxToolCalls = 25;
         internal const int MaxToolChars = 300000;
+
+        /// <summary>상한에 닿아 부르지 않은 도구의 요약. 접힌 도구 목록에 보인다.</summary>
+        private static string LimitSummary => UiText.T("상한에 닿아 실행하지 않음", "not run: limit reached");
 
         /// <summary>도구를 받지 않는다고 한 모델(공급자|엔드포인트 이름|모델). UI 스레드에서만 쓴다.</summary>
         private readonly HashSet<string> _noToolModels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -236,7 +240,9 @@ namespace AIMarkdownPlusPlus.Chat
             if (!current && !_conversations.Any(item => item.Id == id)) return;
             if (current && _session.Messages.Count == 0) return;
 
-            if (!_context.Dialogs.Confirm("이 대화를 지울까요? 지운 대화는 되돌릴 수 없습니다.")) return;
+            if (!_context.Dialogs.Confirm(UiText.T(
+                "이 대화를 지울까요? 지운 대화는 되돌릴 수 없습니다.",
+                "Delete this conversation? A deleted conversation cannot be brought back."))) return;
 
             if (current) Abandon();
             _history.Delete(_folderKey, id);
@@ -356,7 +362,7 @@ namespace AIMarkdownPlusPlus.Chat
                 }
                 catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException || ex is InvalidOperationException)
                 {
-                    problem = "복사하지 못했습니다";
+                    problem = UiText.T("복사하지 못했습니다", "Could not copy");
                     Logger.Info("Chat: copying a code block failed: " + ex.GetType().Name);
                 }
             }
@@ -365,11 +371,11 @@ namespace AIMarkdownPlusPlus.Chat
                 bool replace = mode == "replace";
                 if (replace && !_context.Editor.HasSelection())
                 {
-                    problem = "선택한 영역이 없습니다";
+                    problem = UiText.T("선택한 영역이 없습니다", "Nothing is selected");
                 }
                 else if (!_context.Editor.InsertText(WithLineEnding(code, _context.Editor.GetLineEnding()), replace))
                 {
-                    problem = "읽기 전용 문서입니다";
+                    problem = UiText.T("읽기 전용 문서입니다", "The document is read-only");
                 }
             }
 
@@ -410,8 +416,10 @@ namespace AIMarkdownPlusPlus.Chat
             if (action == "diff")
             {
                 string diff = string.Join("\n", targets.Select(i => proposal.Files[i].Diff));
-                string header = "# 변경안 " + proposal.Id + (proposal.Summary.Length > 0 ? ": " + proposal.Summary : "") + "\n" +
-                                "# 이 탭은 보기용입니다. 적용은 채팅 패널의 [적용]으로 합니다.\n\n";
+                string title = proposal.Id + (proposal.Summary.Length > 0 ? ": " + proposal.Summary : "");
+                string header = UiText.T(
+                    "# 변경안 " + title + "\n# 이 탭은 보기용입니다. 적용은 채팅 패널의 [적용]으로 합니다.\n\n",
+                    "# Proposal " + title + "\n# This tab is for reading. Apply it with [Apply] in the chat panel.\n\n");
                 _context.Host.OpenNewDocument(WithLineEnding(header + diff, "\r\n"), "diff");
                 return;
             }
@@ -420,8 +428,11 @@ namespace AIMarkdownPlusPlus.Chat
             {
                 int applied = targets.Count(i => proposal.Files[i].State == ChangeState.Applied);
                 if (applied == 0) return;
-                if (!_context.Dialogs.Confirm("변경안 " + proposal.Id + "로 바꾼 파일 " + applied + "개를 적용 전으로 되돌릴까요?\r\n" +
-                                              "새로 만든 파일은 지웁니다. 적용한 뒤에 고친 파일은 건드리지 않습니다."))
+                if (!_context.Dialogs.Confirm(UiText.T(
+                    "변경안 " + proposal.Id + "로 바꾼 파일 " + applied + "개를 적용 전으로 되돌릴까요?\r\n" +
+                    "새로 만든 파일은 지웁니다. 적용한 뒤에 고친 파일은 건드리지 않습니다.",
+                    "Take the " + applied + " file(s) changed by proposal " + proposal.Id + " back to how they were?\r\n" +
+                    "Newly created files are deleted. Files edited after they were applied are left alone.")))
                 {
                     return;
                 }
@@ -439,7 +450,7 @@ namespace AIMarkdownPlusPlus.Chat
                 if (action == "reject")
                 {
                     file.State = ChangeState.Rejected;
-                    file.Message = "거절함";
+                    file.Message = UiText.T("거절함", "Rejected");
                     continue;
                 }
                 ApplyFile(proposal, index, file);
@@ -465,19 +476,25 @@ namespace AIMarkdownPlusPlus.Chat
             string full;
             if (_workspace == null || !_workspace.Exists() || !_workspace.TryResolve(file.Path, out full))
             {
-                file.Message = "적용함 · 작업 폴더를 찾지 못해 되돌리지 않았습니다.";
+                file.Message = UiText.T(
+                    "적용함 · 작업 폴더를 찾지 못해 되돌리지 않았습니다.",
+                    "Applied · Not taken back: the work folder was not found.");
                 return;
             }
 
             EditorFileState editor = _context.Host.GetEditorFileState(full);
             if (editor == EditorFileState.Modified)
             {
-                file.Message = "적용함 · Notepad++에 저장하지 않은 수정이 있어 되돌리지 않았습니다.";
+                file.Message = UiText.T(
+                    "적용함 · Notepad++에 저장하지 않은 수정이 있어 되돌리지 않았습니다.",
+                    "Applied · Not taken back: there are unsaved edits in Notepad++.");
                 return;
             }
             if (file.Created && editor != EditorFileState.NotOpen)
             {
-                file.Message = "적용함 · Notepad++에서 이 파일을 닫은 뒤 되돌려 주세요.";
+                file.Message = UiText.T(
+                    "적용함 · Notepad++에서 이 파일을 닫은 뒤 되돌려 주세요.",
+                    "Applied · Close this file in Notepad++, then take it back.");
                 return;
             }
 
@@ -522,7 +539,7 @@ namespace AIMarkdownPlusPlus.Chat
             if (_workspace == null || !_workspace.Exists() || !_workspace.TryResolve(file.Path, out full))
             {
                 file.State = ChangeState.Failed;
-                file.Message = "작업 폴더를 찾지 못했습니다.";
+                file.Message = UiText.T("작업 폴더를 찾지 못했습니다.", "The work folder was not found.");
                 return;
             }
 
@@ -530,7 +547,10 @@ namespace AIMarkdownPlusPlus.Chat
             if (editor == EditorFileState.Modified)
             {
                 file.State = ChangeState.Failed;
-                file.Message = "Notepad++에 저장하지 않은 수정이 있어 적용하지 않았습니다. 수정을 되돌리면 다시 적용할 수 있습니다(저장하면 새 변경안이 필요합니다).";
+                file.Message = UiText.T(
+                    "Notepad++에 저장하지 않은 수정이 있어 적용하지 않았습니다. 수정을 되돌리면 다시 적용할 수 있습니다(저장하면 새 변경안이 필요합니다).",
+                    "Not applied: there are unsaved edits in Notepad++. Undo them and you can apply this again " +
+                    "(once they are saved, a new proposal is needed).");
                 return;
             }
 
@@ -555,18 +575,24 @@ namespace AIMarkdownPlusPlus.Chat
                 {
                     foreach (FileChange file in proposal.Files.Where(item => item.State != ChangeState.Pending && !item.Reported))
                     {
-                        string result = file.State == ChangeState.Applied ? (file.Created ? "새 파일을 만듦" : "적용함")
-                            : file.State == ChangeState.Rejected ? "거절함"
-                            : file.State == ChangeState.Reverted ? (file.Created ? "만들었다가 되돌림(파일을 지움)" : "적용했다가 되돌림(적용 전 내용으로 돌아감)")
-                            : "적용하지 못함: " + file.Message;
+                        string result = file.State == ChangeState.Applied
+                            ? (file.Created ? UiText.T("새 파일을 만듦", "created a new file") : UiText.T("적용함", "applied"))
+                            : file.State == ChangeState.Rejected ? UiText.T("거절함", "rejected")
+                            : file.State == ChangeState.Reverted
+                                ? (file.Created
+                                    ? UiText.T("만들었다가 되돌림(파일을 지움)", "created, then taken back (the file was deleted)")
+                                    : UiText.T("적용했다가 되돌림(적용 전 내용으로 돌아감)", "applied, then taken back (back to the earlier content)"))
+                            : UiText.T("적용하지 못함: ", "could not be applied: ") + file.Message;
                         lines.Add("- " + proposal.Id + " " + file.Path + ": " + result);
                         file.Reported = true;
                     }
                 }
             }
             if (lines.Count == 0) return null;
-            return new ChatAttachment(ChatAttachment.ChangesKind, "변경안 결과",
-                "사용자가 변경안에 대해 정한 것:\n" + string.Join("\n", lines));
+            return new ChatAttachment(
+                ChatAttachment.ChangesKind,
+                UiText.T("변경안 결과", "Proposal results"),
+                UiText.T("사용자가 변경안에 대해 정한 것:\n", "What the user decided about the proposals:\n") + string.Join("\n", lines));
         }
 
         /// <summary>
@@ -589,7 +615,9 @@ namespace AIMarkdownPlusPlus.Chat
             string full;
             if (_workspace == null || !_workspace.TryResolve(reference.Path, out full) || !_context.Host.OpenFile(full, reference.Line))
             {
-                PostNotice("파일을 열지 못했습니다: " + reference.Path + ". 작업 폴더가 바뀌었거나 파일이 없어졌을 수 있습니다.");
+                PostNotice(UiText.T(
+                    "파일을 열지 못했습니다: " + reference.Path + ". 작업 폴더가 바뀌었거나 파일이 없어졌을 수 있습니다.",
+                    "Could not open " + reference.Path + ". The work folder may have changed, or the file may be gone."));
             }
         }
 
@@ -634,8 +662,11 @@ namespace AIMarkdownPlusPlus.Chat
                 long bytes = _context.Editor.GetTextLength();
                 if (bytes > ChatContextBuilder.MaxBytesBeforeReading)
                 {
-                    PostNotice("문서가 너무 큽니다. 한 번에 " + ChatContextBuilder.MaxChars.ToString("N0") +
-                               "자까지 붙일 수 있습니다. 선택 영역으로 줄여 주세요.");
+                    PostNotice(UiText.T(
+                        "문서가 너무 큽니다. 한 번에 " + ChatContextBuilder.MaxChars.ToString("N0") +
+                        "자까지 붙일 수 있습니다. 선택 영역으로 줄여 주세요.",
+                        "The document is too large. At most " + ChatContextBuilder.MaxChars.ToString("N0") +
+                        " characters can be attached at once. Attach a selection instead."));
                     return false;
                 }
                 // 저장하지 않은 수정도 에디터에 보이는 그대로 붙인다.
@@ -646,7 +677,9 @@ namespace AIMarkdownPlusPlus.Chat
             {
                 if (!_context.Editor.HasSelection())
                 {
-                    PostNotice("선택한 영역이 없습니다. 에디터에서 붙일 부분을 고른 뒤 다시 보내 주세요.");
+                    PostNotice(UiText.T(
+                        "선택한 영역이 없습니다. 에디터에서 붙일 부분을 고른 뒤 다시 보내 주세요.",
+                        "Nothing is selected. Select the part you want to attach in the editor, then send again."));
                     return false;
                 }
                 list.Add(new ChatAttachment(ChatAttachment.SelectionKind, name, _context.Editor.GetSelectedText()));
@@ -776,15 +809,21 @@ namespace AIMarkdownPlusPlus.Chat
                             Id = call.Id,
                             Name = call.Name,
                             Input = call.Input,
-                            Result = "도구 호출 상한에 닿아 실행하지 않았다. 사용자가 [계속]을 누르면 이어서 할 수 있다.",
+                            Result = UiText.T(
+                                "도구 호출 상한에 닿아 실행하지 않았다. 사용자가 [계속]을 누르면 이어서 할 수 있다.",
+                                "Not run: the tool call limit was reached. The user can press [Continue] to carry on."),
                             IsError = true,
-                            Summary = "상한에 닿아 실행하지 않음",
+                            Summary = LimitSummary,
                         });
                     }
                     run.AddStep(stopped);
                     result.Stop = StopKind.Completed;
                     result.Text = "";
-                    result.Raw = new JArray(new JObject { ["type"] = "text", ["text"] = "(도구 호출 상한에 닿아 여기서 멈췄다.)" });
+                    result.Raw = new JArray(new JObject
+                    {
+                        ["type"] = "text",
+                        ["text"] = UiText.T("(도구 호출 상한에 닿아 여기서 멈췄다.)", "(Stopped here: the tool call limit was reached.)"),
+                    });
                     return result;
                 }
 
@@ -799,9 +838,13 @@ namespace AIMarkdownPlusPlus.Chat
                     {
                         warned = true;
                         outcome = new ToolOutcome(
-                            "도구 호출 상한에 닿았다(질문 하나에 " + MaxToolCalls + "번, 결과 " + MaxToolChars.ToString("N0") + "자). " +
-                            "더 부르지 말고 지금까지 찾은 것으로 답하고, 더 볼 것이 있으면 사용자에게 범위를 좁혀 달라고 하라.",
-                            true, "상한에 닿아 실행하지 않음");
+                            UiText.T(
+                                "도구 호출 상한에 닿았다(질문 하나에 " + MaxToolCalls + "번, 결과 " + MaxToolChars.ToString("N0") + "자). " +
+                                "더 부르지 말고 지금까지 찾은 것으로 답하고, 더 볼 것이 있으면 사용자에게 범위를 좁혀 달라고 하라.",
+                                "The tool call limit was reached (" + MaxToolCalls + " calls per question, " +
+                                MaxToolChars.ToString("N0") + " characters of results). Call no more tools: answer with what you have found, " +
+                                "and if more needs looking at, ask the user to narrow it down."),
+                            true, LimitSummary);
                     }
                     else
                     {
@@ -968,7 +1011,9 @@ namespace AIMarkdownPlusPlus.Chat
                 else
                 {
                     answer.State = ChatMessageState.Error;
-                    answer.Error = "요청을 처리하지 못했습니다. 자세한 내용은 로그를 확인해 주세요.";
+                    answer.Error = UiText.T(
+                        "요청을 처리하지 못했습니다. 자세한 내용은 로그를 확인해 주세요.",
+                        "The request could not be handled. See the log for details.");
                     Logger.Error("Chat request failed unexpectedly: " + prefix + ", ms=" + elapsed, failure);
                 }
             }
