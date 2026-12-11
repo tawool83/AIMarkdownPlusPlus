@@ -79,7 +79,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         public const string ClaudeProviderName = "claude";
         public const string OpenAiProviderName = "openai-compatible";
         public const string DefaultOpenAiBaseUrl = "http://localhost:11434/v1";
-        public const string DefaultClaudeModel = "claude-opus-5-5";
+        public const string DefaultClaudeModel = "claude-haiku-5-5";
 
         public string ClaudeModel { get; set; } = DefaultClaudeModel;
 

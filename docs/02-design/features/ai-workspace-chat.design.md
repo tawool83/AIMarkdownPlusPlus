@@ -976,7 +976,7 @@ D(선택)를 하게 되면 module-16부터 붙인다: 나누기, 임베딩 공�
 | 실제로 연결해 시험할 AI | Claude API | 사용자 결정. 이 PC에 Ollama, LM Studio가 없다 |
 | Claude 호출 방식 | `HttpClient`로 `/v1/messages`를 직접 부른다. 공식 SDK는 쓰지 않는다 | 사용자 결정. 공식 C# SDK(Anthropic 13.20.0)를 .NET Framework 4.8에서 시험했다. 바인딩 리디렉션이 없으면 `System.Text.Json`을 로드하지 못했고(FileLoadException), 버전을 무시하고 DLL을 찾아 주는 처리를 넣으면 동작했다(401 응답까지 확인). DLL 15개, 약 16MB가 늘고 같은 프로세스의 다른 .NET 플러그인과 공용 DLL 버전이 부딪힐 수 있다 |
 | OpenAI 호환 공급자 | 구현하되 가짜 서버로만 시험한다. 실제 연결 확인은 Ollama를 설치한 뒤 사람이 한다 | 시험할 서버가 없다 |
-| 기본 모델 | `claude-opus-5-5`. 설정에서 바꾼다 | 모델 목록은 `/v1/models`에서 받아 온다. ID를 코드에 늘어놓지 않는다 |
+| 기본 모델 | `claude-haiku-5-5`(0.23에서 `claude-opus-5-5`에서 바꿈). 설정에서 바꾼다 | 모델 목록은 `/v1/models`에서 받아 온다. ID를 코드에 늘어놓지 않는다 |
 | 회사의 외부 AI 정책 | 미확인인 채로 시작한다 | 처음 보낼 때 무엇이 나가는지 고지하고 확인을 받는다(§14.8). 회사 문서를 보낼지는 사용자가 판단한다 |
 | 구현 순서 | 전체를 설계하고 module-5 ~ module-10으로 나눈다 | 사용자 결정 |
 
@@ -1132,7 +1132,7 @@ anthropic-beta: server-side-fallback-2026-07-01        (아래 조건일 때만)
 | 설정 | 기본값 | 비고 |
 |------|--------|------|
 | `AiProvider` | `""` (고르지 않음) | `"claude"`, `"openai-compatible"` |
-| `ClaudeModel` | `"claude-opus-5-5"` | |
+| `ClaudeModel` | `"claude-haiku-5-5"` | 2026-12-11 사용자 결정: 오타·형식 정리와 문서 찾기에는 Haiku로 충분하고 훨씬 싸다. 이미 저장된 설정의 모델은 바꾸지 않는다 |
 | `OpenAiBaseUrl` | `"http://localhost:11434/v1"` | |
 | `OpenAiModel` | `""` | |
 | `ProtectedKeys` | `{}` | `{ "claude": "<base64 암호문>", "openai-compatible": "..." }` |
@@ -1573,3 +1573,4 @@ ToolResult     { ToolUseId, Content, IsError }               ChatTurn.ToolResult
 | 0.20 | 2026-12-11 | §15.7(module-13): 변경안 단위 되돌리기, 백업 보관(30일·200개), 새 파일(`new_files`), 도구 상한의 [계속], 자주 쓰는 작업 단추 | tawool83 |
 | 0.21 | 2026-12-11 | §15.8(module-14): OpenAI 호환의 function calling, 조각 모으기, 이력 꼴 통일, 도구를 못 쓰는 모델은 도구 없이 다시 묻기, Ollama 문맥 길이 주의 | tawool83 |
 | 0.22 | 2026-12-11 | §15.9(module-15): E 단계 마무리(요구·성공 기준 대조, FR-26을 계획과 다르게 한 까닭, 열린 항목), §1.1과 요약의 E를 "상세"로, §13·§14.16 갱신 | tawool83 |
+| 0.23 | 2026-12-11 | 사용자 결정: 기본 Claude 모델을 `claude-haiku-5-5`로(오타·형식 정리, 문서 찾기 용도). 실제 Haiku로 도구 → 변경안 → 적용을 확인 | tawool83 |
