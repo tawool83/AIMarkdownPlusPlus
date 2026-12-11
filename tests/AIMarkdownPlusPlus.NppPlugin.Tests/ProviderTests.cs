@@ -604,4 +604,233 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             }
         }
     }
+
+    /// <summary>Design Ref: workspace-chat §14.5, §14.14의 C7 - OpenAI 호환 공급자. 가짜 서버로만 시험한다.</summary>
+    public class OpenAiCompatibleProviderTests
+    {
+        private const string Base = "http://localhost:11434/v1";
+
+        private const string TextStream =
+            "data: {\"model\":\"llama3.2\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n" +
+            "data: {\"model\":\"llama3.2\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"안녕\"}}]}\n\n" +
+            "data: {\"model\":\"llama3.2\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"하세요\"},\"finish_reason\":null}]}\n\n" +
+            "data: {\"model\":\"llama3.2\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]," +
+            "\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3}}\n\n" +
+            "data: [DONE]\n\n";
+
+        private readonly FakeHandler _handler = new FakeHandler();
+        private readonly RecordingSink _sink = new RecordingSink();
+        private readonly List<TimeSpan> _waits = new List<TimeSpan>();
+
+        private OpenAiCompatibleProvider Provider(string key = "", string baseUrl = Base)
+        {
+            var sender = new HttpSender(_handler, (time, cancellation) =>
+            {
+                _waits.Add(time);
+                return Task.CompletedTask;
+            });
+            return new OpenAiCompatibleProvider(sender, baseUrl, key);
+        }
+
+        private static ChatRequest Request()
+        {
+            return new ChatRequest
+            {
+                Model = "llama3.2",
+                System = "system text",
+                MaxTokens = 64000,
+                Turns = new[]
+                {
+                    new ChatTurn(ChatRole.User, "첫 질문"),
+                    new ChatTurn(ChatRole.Assistant, "첫 답", "claude", JArray.Parse("[{\"type\":\"thinking\",\"thinking\":\"x\"}]")),
+                    new ChatTurn(ChatRole.User, "둘째 질문"),
+                },
+            };
+        }
+
+        [Fact]
+        public async Task The_request_has_only_model_messages_and_stream_and_no_key_header_without_a_key()
+        {
+            _handler.ReplyEvents(TextStream);
+
+            await Provider(baseUrl: Base + "/").StreamAsync(Request(), _sink, CancellationToken.None);
+
+            FakeHandler.Seen seen = _handler.Requests.Single();
+            Assert.Equal("POST", seen.Method);
+            Assert.Equal(Base + "/chat/completions", seen.Url);
+            Assert.False(seen.Headers.ContainsKey("Authorization"));
+
+            JObject body = JObject.Parse(seen.Body);
+            Assert.Equal(new[] { "model", "messages", "stream" }, body.Properties().Select(property => property.Name));
+            Assert.Equal("llama3.2", (string)body["model"]);
+            Assert.True((bool)body["stream"]);
+            Assert.Equal(new[] { "system", "user", "assistant", "user" }, body["messages"].Select(message => (string)message["role"]));
+            Assert.Equal("system text", (string)body["messages"][0]["content"]);
+            Assert.Equal("첫 답", (string)body["messages"][2]["content"]);   // 다른 공급자의 블록은 보내지 않는다
+        }
+
+        [Fact]
+        public async Task A_key_goes_in_the_bearer_header()
+        {
+            _handler.ReplyEvents(TextStream);
+
+            await Provider("sk-test").StreamAsync(Request(), _sink, CancellationToken.None);
+
+            Assert.Equal("Bearer sk-test", _handler.Requests.Single().Headers["Authorization"]);
+        }
+
+        [Fact]
+        public async Task Content_streams_to_the_sink_until_DONE()
+        {
+            _handler.ReplyEvents(TextStream);
+
+            ChatResult result = await Provider().StreamAsync(Request(), _sink, CancellationToken.None);
+
+            Assert.Equal("안녕하세요", _sink.Text.ToString());
+            Assert.Equal("안녕하세요", result.Text);
+            Assert.Equal(StopKind.Completed, result.Stop);
+            Assert.Equal("llama3.2", result.Model);
+            Assert.Equal(12, result.InputTokens);
+            Assert.Equal(3, result.OutputTokens);
+            Assert.Null(result.Raw);
+        }
+
+        [Theory]
+        [InlineData("length", StopKind.MaxTokens)]
+        [InlineData("content_filter", StopKind.Refused)]
+        [InlineData("tool_calls", StopKind.Completed)]
+        public async Task The_finish_reason_decides_how_the_answer_ended(string reason, StopKind expected)
+        {
+            _handler.ReplyEvents(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n" +
+                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"" + reason + "\"}]}\n\n");   // [DONE] 없이 끝나는 서버도 있다
+
+            ChatResult result = await Provider().StreamAsync(Request(), _sink, CancellationToken.None);
+
+            Assert.Equal(expected, result.Stop);
+        }
+
+        [Fact]
+        public async Task Reasoning_is_reported_as_thinking_without_its_content()
+        {
+            _handler.ReplyEvents(
+                "data: {\"choices\":[{\"delta\":{\"reasoning\":\"생각 중\"}}]}\n\n" +
+                "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"더 생각\"}}]}\n\n" +
+                "data: {\"choices\":[{\"delta\":{\"content\":\"답\"},\"finish_reason\":\"stop\"}]}\n\n" +
+                "data: [DONE]\n\n");
+
+            ChatResult result = await Provider().StreamAsync(Request(), _sink, CancellationToken.None);
+
+            Assert.Equal(new[] { true, false }, _sink.Thinking);
+            Assert.Equal("답", result.Text);
+        }
+
+        [Fact]
+        public async Task A_stream_that_stops_without_finishing_is_a_network_failure()
+        {
+            _handler.ReplyEvents("data: {\"choices\":[{\"delta\":{\"content\":\"반쯤\"}}]}\n\n");
+
+            ProviderException error = await Assert.ThrowsAsync<ProviderException>(
+                () => Provider().StreamAsync(Request(), _sink, CancellationToken.None));
+
+            Assert.Equal(ProviderErrorKind.Network, error.Kind);
+            Assert.False(error.Retryable);
+        }
+
+        [Fact]
+        public async Task An_error_inside_the_stream_is_reported()
+        {
+            _handler.ReplyEvents("data: {\"error\":{\"message\":\"boom\",\"type\":\"server_error\"}}\n\n");
+
+            ProviderException error = await Assert.ThrowsAsync<ProviderException>(
+                () => Provider().StreamAsync(Request(), _sink, CancellationToken.None));
+
+            Assert.Equal(ProviderErrorKind.Server, error.Kind);
+            Assert.Equal("boom", error.ServerMessage);
+        }
+
+        [Theory]
+        [InlineData(404, "{\"error\":\"model \\\"llama9\\\" not found, try pulling it first\"}", ProviderErrorKind.ModelNotFound)]
+        [InlineData(401, "{\"error\":{\"message\":\"Incorrect API key\",\"type\":\"invalid_request_error\",\"code\":\"invalid_api_key\"}}", ProviderErrorKind.Auth)]
+        [InlineData(429, "{\"error\":{\"message\":\"quota\",\"type\":\"insufficient_quota\",\"code\":\"insufficient_quota\"}}", ProviderErrorKind.Billing)]
+        [InlineData(400, "{\"error\":{\"message\":\"too long\",\"code\":\"context_length_exceeded\"}}", ProviderErrorKind.TooLarge)]
+        [InlineData(400, "not json", ProviderErrorKind.InvalidRequest)]
+        public async Task Errors_from_OpenAI_and_Ollama_are_classified(int status, string body, ProviderErrorKind kind)
+        {
+            _handler.Reply((HttpStatusCode)status, body);
+
+            ProviderException error = await Assert.ThrowsAsync<ProviderException>(
+                () => Provider().StreamAsync(Request(), _sink, CancellationToken.None));
+
+            Assert.Equal(kind, error.Kind);
+        }
+
+        [Fact]
+        public async Task The_model_list_is_read_sorted_and_without_retries()
+        {
+            _handler.Reply(HttpStatusCode.OK,
+                "{\"object\":\"list\",\"data\":[{\"id\":\"qwen3:8b\",\"object\":\"model\"},{\"id\":\"llama3.2\"},{\"id\":\"\"},{\"id\":\"llama3.2\"}]}");
+
+            IReadOnlyList<ModelInfo> models = await Provider().ListModelsAsync(CancellationToken.None);
+
+            Assert.Equal(new[] { "llama3.2", "qwen3:8b" }, models.Select(model => model.Id));
+            Assert.Equal("GET", _handler.Requests.Single().Method);
+            Assert.Equal(Base + "/models", _handler.Requests.Single().Url);
+
+            // 연결 실패는 다시 시도하지 않는다: 사람이 설정 창에서 기다리고 있다.
+            ProviderException error = await Assert.ThrowsAsync<ProviderException>(() => Provider().ListModelsAsync(CancellationToken.None));
+            Assert.Equal(ProviderErrorKind.Network, error.Kind);
+            Assert.Equal(2, _handler.Requests.Count);
+            Assert.Empty(_waits);
+        }
+
+        [Fact]
+        public async Task A_page_that_is_not_an_OpenAI_server_is_a_protocol_failure()
+        {
+            _handler.Reply(HttpStatusCode.OK, "<html>welcome</html>");
+
+            ProviderException error = await Assert.ThrowsAsync<ProviderException>(() => Provider().ListModelsAsync(CancellationToken.None));
+
+            Assert.Equal(ProviderErrorKind.Protocol, error.Kind);
+        }
+
+        [Theory]
+        [InlineData("http://localhost:11434/v1", true, true)]
+        [InlineData("http://127.0.0.1:1234/v1", true, true)]
+        [InlineData("http://[::1]:8080/v1", true, true)]
+        [InlineData("https://api.openai.com/v1", true, false)]
+        [InlineData("ftp://localhost/v1", false, true)]
+        [InlineData("localhost:11434/v1", false, false)]
+        [InlineData("http://localhost:11434/v1?x=1", false, true)]
+        [InlineData("", false, false)]
+        public void Endpoints_are_checked_and_local_ones_recognised(string baseUrl, bool valid, bool local)
+        {
+            Assert.Equal(valid, OpenAiCompatibleProvider.IsValidBaseUrl(baseUrl));
+            if (valid) Assert.Equal(local, OpenAiCompatibleProvider.IsLocal(baseUrl));
+        }
+    }
+
+    /// <summary>Claude의 모델 목록. Design Ref: workspace-chat §14.4 모델 목록</summary>
+    public class ClaudeModelListTests
+    {
+        [Fact]
+        public async Task Every_page_is_read()
+        {
+            var handler = new FakeHandler();
+            handler.Reply(HttpStatusCode.OK,
+                "{\"data\":[{\"id\":\"claude-opus-5-5\",\"display_name\":\"Claude Opus 5.5\"}],\"has_more\":true,\"last_id\":\"claude-opus-5-5\"}");
+            handler.Reply(HttpStatusCode.OK,
+                "{\"data\":[{\"id\":\"claude-sonnet-5-5\",\"display_name\":\"Claude Sonnet 5.5\"}],\"has_more\":false,\"last_id\":\"claude-sonnet-5-5\"}");
+            var provider = new ClaudeProvider(new HttpSender(handler, (time, cancellation) => Task.CompletedTask), "sk-ant-test");
+
+            IReadOnlyList<ModelInfo> models = await provider.ListModelsAsync(CancellationToken.None);
+
+            Assert.Equal(new[] { "claude-opus-5-5", "claude-sonnet-5-5" }, models.Select(model => model.Id));
+            Assert.Equal("Claude Opus 5.5", models[0].DisplayName);
+            Assert.Equal("https://api.anthropic.com/v1/models?limit=100", handler.Requests[0].Url);
+            Assert.Equal("https://api.anthropic.com/v1/models?limit=100&after_id=claude-opus-5-5", handler.Requests[1].Url);
+            Assert.Equal("sk-ant-test", handler.Requests[0].Headers["x-api-key"]);
+            Assert.Equal("2026-10-21", handler.Requests[0].Headers["anthropic-version"]);
+        }
+    }
 }

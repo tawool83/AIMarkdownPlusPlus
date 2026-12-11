@@ -39,7 +39,8 @@ const REASONS = {
   'no-provider': 'AI 공급자를 설정해 주세요.',
   'no-key': 'API 키를 입력해 주세요.',
   'bad-key': '저장된 API 키를 이 PC에서 풀 수 없습니다. 설정에서 키를 다시 입력해 주세요.',
-  'no-model': '모델을 설정해 주세요.',
+  'no-model': '모델을 설정해 주세요. 설정의 [연결 확인]으로 목록에서 고를 수 있습니다.',
+  'bad-endpoint': 'OpenAI 호환 엔드포인트 주소가 올바르지 않습니다. 설정에서 확인해 주세요.',
 };
 
 function element(tag, className, text) {

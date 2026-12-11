@@ -77,12 +77,14 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         public string AiProvider { get; set; } = "";
 
         public const string ClaudeProviderName = "claude";
+        public const string OpenAiProviderName = "openai-compatible";
+        public const string DefaultOpenAiBaseUrl = "http://localhost:11434/v1";
         public const string DefaultClaudeModel = "claude-opus-5-5";
 
         public string ClaudeModel { get; set; } = DefaultClaudeModel;
 
-        /// <summary>OpenAI 호환 엔드포인트. "/v1"까지 적는다. (공급자는 module-9에서 들어온다)</summary>
-        public string OpenAiBaseUrl { get; set; } = "http://localhost:11434/v1";
+        /// <summary>OpenAI 호환 엔드포인트. "/v1"까지 적는다. Ollama, LM Studio, OpenAI. Design Ref: workspace-chat §14.5</summary>
+        public string OpenAiBaseUrl { get; set; } = DefaultOpenAiBaseUrl;
 
         public string OpenAiModel { get; set; } = "";
 

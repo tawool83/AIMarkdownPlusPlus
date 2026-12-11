@@ -62,10 +62,12 @@ namespace AIMarkdownPlusPlus.Core.Providers
         /// </summary>
         /// <param name="createRequest">시도할 때마다 새 요청을 만든다(요청은 다시 쓸 수 없다).</param>
         /// <param name="describeError">(상태 코드, 본문, 응답 헤더) → 실패. 공급자마다 오류 본문의 모양이 다르다.</param>
+        /// <param name="maxRetries">다시 시도할 횟수. 사람이 기다리는 확인 작업은 0을 준다.</param>
         public async Task<HttpResponseMessage> SendAsync(
             Func<HttpRequestMessage> createRequest,
             Func<int, string, HttpResponseHeaders, ProviderException> describeError,
-            CancellationToken cancellation)
+            CancellationToken cancellation,
+            int maxRetries = MaxRetries)
         {
             for (int attempt = 0; ; attempt++)
             {
@@ -116,7 +118,7 @@ namespace AIMarkdownPlusPlus.Core.Providers
                     }
                 }
 
-                if (!failure.Retryable || attempt >= MaxRetries) throw failure;
+                if (!failure.Retryable || attempt >= Math.Min(maxRetries, MaxRetries)) throw failure;
 
                 TimeSpan wait = retryAfter ?? Backoff[attempt];
                 if (wait > MaxRetryAfter) throw failure;

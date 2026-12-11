@@ -558,7 +558,7 @@ namespace AIMarkdownPlusPlus.Chat
                 else if (provider != null)
                 {
                     answer.State = ChatMessageState.Error;
-                    answer.Error = ChatText.Describe(provider);
+                    answer.Error = ChatText.Describe(provider, run.Setup.Local);
                     // 서버가 준 오류 글에는 요청 내용이 섞여 올 수 있어 남기지 않는다.
                     Logger.Info("Chat request failed: " + prefix + ", kind=" + provider.Kind +
                                 ", status=" + provider.StatusCode + ", type=" + provider.ErrorType +

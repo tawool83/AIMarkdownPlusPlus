@@ -149,6 +149,59 @@ namespace AIMarkdownPlusPlus.Core.Providers
             return request;
         }
 
+        // ── 모델 목록 ─────────────────────────────────────────────────────────
+
+        /// <summary>GET /v1/models. 여러 쪽이면 끝까지 받는다. Design Ref: workspace-chat §14.4 모델 목록</summary>
+        public async Task<IReadOnlyList<ModelInfo>> ListModelsAsync(CancellationToken cancellation)
+        {
+            var models = new List<ModelInfo>();
+            string after = null;
+
+            for (int page = 0; page < 20; page++)
+            {
+                string url = _baseUrl + "/v1/models?limit=100" + (after != null ? "&after_id=" + Uri.EscapeDataString(after) : "");
+                JObject json = await GetJsonAsync(url, cancellation).ConfigureAwait(false);
+
+                var data = json["data"] as JArray ?? new JArray();
+                foreach (JToken item in data)
+                {
+                    string id = (string)item["id"];
+                    if (!string.IsNullOrEmpty(id)) models.Add(new ModelInfo(id, (string)item["display_name"]));
+                }
+
+                if ((bool?)json["has_more"] != true || data.Count == 0) break;
+                after = (string)json["last_id"];
+                if (string.IsNullOrEmpty(after)) break;
+            }
+            return models;
+        }
+
+        private async Task<JObject> GetJsonAsync(string url, CancellationToken cancellation)
+        {
+            Func<HttpRequestMessage> create = () =>
+            {
+                var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.TryAddWithoutValidation("x-api-key", _apiKey);
+                request.Headers.TryAddWithoutValidation("anthropic-version", ApiVersion);
+                return request;
+            };
+
+            using (HttpResponseMessage response = await _sender
+                       .SendAsync(create, DescribeHttpError, cancellation, maxRetries: 0)
+                       .ConfigureAwait(false))
+            {
+                string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                try
+                {
+                    return JObject.Parse(body);
+                }
+                catch (JsonException ex)
+                {
+                    throw new ProviderException(ProviderErrorKind.Protocol, null, ex) { RequestId = RequestIdOf(response.Headers) };
+                }
+            }
+        }
+
         // ── 응답 ─────────────────────────────────────────────────────────────
 
         public async Task<ChatResult> StreamAsync(ChatRequest request, IChatStreamSink sink, CancellationToken cancellation)

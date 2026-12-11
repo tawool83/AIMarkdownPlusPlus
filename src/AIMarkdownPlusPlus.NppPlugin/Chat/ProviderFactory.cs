@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using AIMarkdownPlusPlus.Core.Providers;
+using AIMarkdownPlusPlus.Infrastructure.Abstractions;
+using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
 
 namespace AIMarkdownPlusPlus.Chat
@@ -9,7 +13,7 @@ namespace AIMarkdownPlusPlus.Chat
     /// <summary>설정으로 정해진, 지금 쓸 공급자.</summary>
     public sealed class ProviderSetup
     {
-        /// <summary>대화할 수 없는 이유: "no-provider", "no-key", "bad-key", "no-model". 할 수 있으면 null.</summary>
+        /// <summary>대화할 수 없는 이유: "no-provider", "no-key", "bad-key", "no-model", "bad-endpoint". 할 수 있으면 null.</summary>
         public string Reason { get; set; }
 
         /// <summary>공급자 이름. 로그와 말풍선에 적힌다.</summary>
@@ -23,6 +27,9 @@ namespace AIMarkdownPlusPlus.Chat
         /// <summary>내용이 전송되는 외부 서버의 이름. 처음 보낼 때 이 이름으로 확인을 받는다. 외부로 나가지 않으면 null.</summary>
         public string NoticeTarget { get; set; }
 
+        /// <summary>이 PC 안의 서버(Ollama, LM Studio)인가. 오류 안내가 달라진다.</summary>
+        public bool Local { get; set; }
+
         /// <summary>공급자를 만든다. 평문 키는 이때 풀어서 공급자에게만 넘긴다.</summary>
         public Func<IAiProvider> Create { get; set; }
 
@@ -30,15 +37,16 @@ namespace AIMarkdownPlusPlus.Chat
     }
 
     /// <summary>
-    /// 설정 → 공급자. Design Ref: workspace-chat §14.2, §14.6
-    /// HTTP 창구는 하나를 만들어 계속 쓴다.
+    /// 설정 → 공급자. Design Ref: workspace-chat §14.2, §14.5, §14.6
+    /// HTTP 창구는 하나를 만들어 계속 쓴다. 설정 창의 [연결 확인]도 여기서 한다.
     /// </summary>
-    public sealed class ProviderFactory : IDisposable
+    public sealed class ProviderFactory : IDisposable, IAiConnectionProbe
     {
         /// <summary>
         /// smoke test(AIMDPP_SMOKE=1)에서만 읽는 변수.
         /// "fake": 네트워크 없이 정해진 글을 흘려보내는 가짜 공급자를 쓴다.
         /// "badkey": 틀린 키로 실제 서버를 한 번 부른다. 사람이 TLS와 오류 처리를 확인할 때만 쓴다.
+        /// "settings": 설정 파일의 공급자를 그대로 쓴다. 이 PC의 가짜 OpenAI 호환 서버로 끝까지 확인할 때 쓴다.
         /// </summary>
         public const string SmokeVariable = "AIMDPP_SMOKE_AI";
 
@@ -85,6 +93,7 @@ namespace AIMarkdownPlusPlus.Chat
                 };
             }
 
+            if (settings.AiProvider == PluginSettings.OpenAiProviderName) return ResolveOpenAi(settings);
             if (settings.AiProvider != PluginSettings.ClaudeProviderName)
             {
                 return new ProviderSetup { Reason = "no-provider" };
@@ -125,6 +134,133 @@ namespace AIMarkdownPlusPlus.Chat
                 return new ClaudeProvider(Sender(), key);
             };
             return setup;
+        }
+
+        /// <summary>OpenAI 호환. 키는 있어도 되고 없어도 된다(로컬 서버). Design Ref: workspace-chat §14.5</summary>
+        private ProviderSetup ResolveOpenAi(PluginSettings settings)
+        {
+            string baseUrl = settings.OpenAiBaseUrl;
+            var setup = new ProviderSetup
+            {
+                Name = OpenAiCompatibleProvider.ProviderName,
+                DisplayName = DisplayNameOf(baseUrl),
+                Model = settings.OpenAiModel,
+                Local = OpenAiCompatibleProvider.IsLocal(baseUrl),
+            };
+
+            if (!OpenAiCompatibleProvider.IsValidBaseUrl(baseUrl))
+            {
+                setup.Reason = "bad-endpoint";
+                return setup;
+            }
+            // 이 PC 밖으로 나가는 주소만 처음 보낼 때 확인을 받는다. Design Ref: workspace-chat §14.8
+            if (!setup.Local) setup.NoticeTarget = new Uri(baseUrl).Host;
+
+            string cipher;
+            settings.ProtectedKeys.TryGetValue(PluginSettings.OpenAiProviderName, out cipher);
+            string probe;
+            if (!string.IsNullOrEmpty(cipher) && !SecretProtector.TryUnprotect(cipher, out probe))
+            {
+                setup.Reason = "bad-key";
+                return setup;
+            }
+            if (string.IsNullOrEmpty(settings.OpenAiModel))
+            {
+                setup.Reason = "no-model";
+                return setup;
+            }
+
+            setup.Create = () => new OpenAiCompatibleProvider(Sender(), baseUrl, Unprotect(cipher));
+            return setup;
+        }
+
+        /// <summary>엔드포인트로 짐작한 이름. 화면의 "공급자 · 모델" 표시에만 쓴다.</summary>
+        internal static string DisplayNameOf(string baseUrl)
+        {
+            Uri uri;
+            if (!Uri.TryCreate(baseUrl ?? "", UriKind.Absolute, out uri)) return "OpenAI 호환";
+            if (uri.IsLoopback && uri.Port == 11434) return "Ollama";
+            if (uri.IsLoopback && uri.Port == 1234) return "LM Studio";
+            if (string.Equals(uri.Host, "api.openai.com", StringComparison.OrdinalIgnoreCase)) return "OpenAI";
+            return "OpenAI 호환";
+        }
+
+        // ── [연결 확인] ───────────────────────────────────────────────────────
+
+        /// <summary>
+        /// 모델 목록을 불러 연결과 키를 확인한다. 예외를 내지 않는다. 키와 서버의 글은 결과에도 로그에도 넣지 않는다.
+        /// Design Ref: workspace-chat §14.5 Ollama 감지 (FR-12)
+        /// </summary>
+        public async Task<AiConnectionResult> CheckAsync(AiConnectionInfo info, CancellationToken cancellation)
+        {
+            if (info == null) throw new ArgumentNullException(nameof(info));
+
+            if (_smokeMode == "fake")
+            {
+                return new AiConnectionResult { Ok = true, Message = "연결됨 · 모델 2개", Models = new[] { "smoke-model", "smoke-model-2" } };
+            }
+
+            string key = !string.IsNullOrEmpty(info.TypedKey) ? info.TypedKey.Trim() : null;
+            if (key == null && !string.IsNullOrEmpty(info.StoredKey) && !SecretProtector.TryUnprotect(info.StoredKey, out key))
+            {
+                return new AiConnectionResult { Message = "저장된 API 키를 이 PC에서 풀 수 없습니다. 키를 다시 입력해 주세요." };
+            }
+
+            IAiProvider provider;
+            bool local = false;
+            if (info.Provider == PluginSettings.ClaudeProviderName)
+            {
+                if (string.IsNullOrEmpty(key)) return new AiConnectionResult { Message = "API 키를 입력해 주세요." };
+                provider = new ClaudeProvider(Sender(), key);
+            }
+            else if (info.Provider == PluginSettings.OpenAiProviderName)
+            {
+                if (!OpenAiCompatibleProvider.IsValidBaseUrl(info.BaseUrl))
+                {
+                    return new AiConnectionResult { Message = "엔드포인트는 http:// 또는 https://로 시작하는 주소여야 합니다 (예: " + PluginSettings.DefaultOpenAiBaseUrl + ")." };
+                }
+                local = OpenAiCompatibleProvider.IsLocal(info.BaseUrl);
+                provider = new OpenAiCompatibleProvider(Sender(), info.BaseUrl, key);
+            }
+            else
+            {
+                return new AiConnectionResult { Message = "AI 공급자를 먼저 골라 주세요." };
+            }
+
+            try
+            {
+                IReadOnlyList<ModelInfo> models = await provider.ListModelsAsync(cancellation).ConfigureAwait(false);
+                Logger.Info("Connection check: provider=" + info.Provider + ", ok, models=" + models.Count);
+                return new AiConnectionResult
+                {
+                    Ok = true,
+                    Message = models.Count > 0
+                        ? "연결됨 · 모델 " + models.Count + "개"
+                        : "연결됐지만 모델이 없습니다." + (local ? " Ollama라면 `ollama pull 모델이름`으로 먼저 받아 주세요." : ""),
+                    Models = models.Select(model => model.Id).ToArray(),
+                };
+            }
+            catch (ProviderException ex)
+            {
+                Logger.Info("Connection check: provider=" + info.Provider + ", kind=" + ex.Kind + ", status=" + ex.StatusCode +
+                            ", request_id=" + ex.RequestId);
+                string message = local && ex.Kind == ProviderErrorKind.Network
+                    ? "Ollama(또는 LM Studio)가 실행 중이 아닌 것 같습니다. 실행한 뒤 다시 눌러 주세요."
+                    : ex.Kind == ProviderErrorKind.Protocol
+                        ? "이 주소는 OpenAI 호환 서버가 아닌 것 같습니다. 주소 끝에 /v1이 있는지 확인해 주세요."
+                        : ChatText.Describe(ex, local);
+                return new AiConnectionResult { Message = message };
+            }
+            catch (OperationCanceledException)
+            {
+                return new AiConnectionResult { Message = "확인을 멈췄습니다." };
+            }
+        }
+
+        private static string Unprotect(string cipher)
+        {
+            string key;
+            return !string.IsNullOrEmpty(cipher) && SecretProtector.TryUnprotect(cipher, out key) ? key : "";
         }
 
         public void Dispose()
@@ -171,6 +307,11 @@ namespace AIMarkdownPlusPlus.Chat
                 InputTokens = request.Turns.Count,
                 OutputTokens = Answer.Length,
             };
+        }
+
+        public Task<IReadOnlyList<ModelInfo>> ListModelsAsync(CancellationToken cancellation)
+        {
+            return Task.FromResult<IReadOnlyList<ModelInfo>>(new[] { new ModelInfo("smoke-model") });
         }
     }
 }

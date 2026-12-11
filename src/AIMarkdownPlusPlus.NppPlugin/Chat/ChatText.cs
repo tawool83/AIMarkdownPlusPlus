@@ -32,8 +32,18 @@ namespace AIMarkdownPlusPlus.Chat
         }
 
         /// <summary>실패를 사용자에게 보일 말로 바꾼다.</summary>
-        public static string Describe(ProviderException error)
+        /// <param name="local">이 PC 안의 서버(Ollama, LM Studio)인가. 연결과 모델 오류의 안내가 달라진다.</param>
+        public static string Describe(ProviderException error, bool local = false)
         {
+            if (local && error.Kind == ProviderErrorKind.Network)
+            {
+                return "로컬 AI 서버에 연결하지 못했습니다. Ollama(또는 LM Studio)가 실행 중인지, 설정의 엔드포인트 주소가 맞는지 확인해 주세요.";
+            }
+            if (local && error.Kind == ProviderErrorKind.ModelNotFound)
+            {
+                return "모델을 찾을 수 없습니다. Ollama라면 먼저 `ollama pull 모델이름`으로 받아 두고, 설정에서 [연결 확인]으로 모델을 골라 주세요.";
+            }
+
             switch (error.Kind)
             {
                 case ProviderErrorKind.Auth:

@@ -1,4 +1,5 @@
 using System;
+using AIMarkdownPlusPlus.Infrastructure.Abstractions;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
 using AIMarkdownPlusPlus.Infrastructure.Modules;
 using AIMarkdownPlusPlus.Infrastructure.Settings;
@@ -73,6 +74,9 @@ namespace AIMarkdownPlusPlus.Chat
                 context.Ui.Post(() => _chat.UseCode(id, block, mode));
             });
         }
+
+        /// <summary>설정 창의 [연결 확인]. 조립 지점(PluginRoot)이 설정 창에 넘긴다.</summary>
+        internal IAiConnectionProbe ConnectionProbe => _providers;
 
         /// <summary>질문을 보낸다. smoke test가 쓴다.</summary>
         internal void Ask(string text, bool attachDocument)

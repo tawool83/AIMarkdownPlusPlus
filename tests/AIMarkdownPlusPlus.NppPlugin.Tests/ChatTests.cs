@@ -132,6 +132,11 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
                 Requests.Add(request);
                 return Task.FromResult(Answer(request, sink, cancellation));
             }
+
+            public Task<IReadOnlyList<ModelInfo>> ListModelsAsync(CancellationToken cancellation)
+            {
+                return Task.FromResult<IReadOnlyList<ModelInfo>>(new ModelInfo[0]);
+            }
         }
 
         private readonly FakeWeb _web = new FakeWeb();
@@ -1154,6 +1159,83 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Equal("claude-sonnet-5-5", settings.ClaudeModel);
         }
 
+        // ── module-9: OpenAI 호환과 [연결 확인] ─────────────────────────────────
+
+        private sealed class FakeProbe : IAiConnectionProbe
+        {
+            public AiConnectionInfo Seen;
+            public AiConnectionResult Result = new AiConnectionResult { Ok = true, Message = "연결됨 · 모델 2개", Models = new[] { "llama3.2", "qwen3" } };
+
+            public Task<AiConnectionResult> CheckAsync(AiConnectionInfo info, CancellationToken cancellation)
+            {
+                Seen = info;
+                return Task.FromResult(Result);
+            }
+        }
+
+        [Fact]
+        public void The_dialog_saves_the_OpenAI_compatible_endpoint_model_and_optional_key()
+        {
+            var settings = new PluginSettings();
+            using (var dialog = new SettingsDialog(settings))
+            {
+                dialog.SelectProvider(PluginSettings.OpenAiProviderName);
+                Assert.True(dialog.IsOpenAiVisible);
+                dialog.TypeOpenAi(" http://localhost:1234/v1 ", "");
+                dialog.ApplyTo(settings);
+            }
+
+            Assert.Equal("openai-compatible", settings.AiProvider);
+            Assert.Equal("http://localhost:1234/v1", settings.OpenAiBaseUrl);
+            Assert.False(settings.ProtectedKeys.ContainsKey("openai-compatible"));
+
+            using (var dialog = new SettingsDialog(settings))
+            {
+                dialog.TypeOpenAi("https://api.openai.com/v1", Key);
+                dialog.ApplyTo(settings);
+                Assert.DoesNotContain(Key, settings.ProtectedKeys["openai-compatible"]);
+            }
+        }
+
+        [Fact]
+        public async Task Connection_check_fills_the_model_list_and_keeps_a_typed_model()
+        {
+            var probe = new FakeProbe();
+            var settings = new PluginSettings { AiProvider = "openai-compatible" };
+            settings.ProtectedKeys["openai-compatible"] = SecretProtector.Protect(Key);
+
+            using (var dialog = new SettingsDialog(settings, probe))
+            {
+                await dialog.CheckConnectionAsync();
+
+                Assert.Equal("openai-compatible", probe.Seen.Provider);
+                Assert.Equal(PluginSettings.DefaultOpenAiBaseUrl, probe.Seen.BaseUrl);
+                Assert.Equal(settings.ProtectedKeys["openai-compatible"], probe.Seen.StoredKey);   // 키는 암호문으로 넘긴다
+                Assert.Equal("", probe.Seen.TypedKey);
+                Assert.Equal(new[] { "llama3.2", "qwen3" }, dialog.ModelChoices);
+                Assert.Equal("llama3.2", dialog.ModelText);   // 비어 있으면 첫 모델
+                Assert.Contains("모델 2개", dialog.CheckStatus);
+
+                dialog.SelectProvider("claude");
+                Assert.Equal("", dialog.CheckStatus);          // 공급자를 바꾸면 앞의 결과는 지운다
+                await dialog.CheckConnectionAsync();
+                Assert.Equal(PluginSettings.DefaultClaudeModel, dialog.ModelText);   // 적어 둔 모델은 그대로
+            }
+        }
+
+        [Fact]
+        public async Task A_failed_check_leaves_the_model_list_alone()
+        {
+            var probe = new FakeProbe { Result = new AiConnectionResult { Message = "Ollama(또는 LM Studio)가 실행 중이 아닌 것 같습니다." } };
+            using (var dialog = new SettingsDialog(new PluginSettings { AiProvider = "openai-compatible" }, probe))
+            {
+                await dialog.CheckConnectionAsync();
+
+                Assert.Empty(dialog.ModelChoices);
+                Assert.Contains("실행 중이 아닌", dialog.CheckStatus);
+            }
+        }
+
         [Fact]
         public void Old_settings_files_get_empty_AI_settings()
         {
@@ -1194,6 +1276,45 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.True(setup.IsReady);
             Assert.Equal("api.anthropic.com", setup.NoticeTarget);
             Assert.Equal("claude-opus-5-5", setup.Model);
+        }
+
+        [Fact]
+        public void An_OpenAI_compatible_server_needs_no_key_and_only_remote_hosts_need_the_notice()
+        {
+            var factory = new ProviderFactory(null, () => { throw new InvalidOperationException("no network in tests"); });
+            var settings = new PluginSettings { AiProvider = "openai-compatible" };
+
+            Assert.Equal("no-model", factory.Resolve(settings).Reason);   // 키 없이도 모델만 있으면 된다
+
+            settings.OpenAiModel = "llama3.2";
+            ProviderSetup local = factory.Resolve(settings);
+            Assert.True(local.IsReady);
+            Assert.True(local.Local);
+            Assert.Null(local.NoticeTarget);
+            Assert.Equal("Ollama", local.DisplayName);
+
+            settings.OpenAiBaseUrl = "https://api.openai.com/v1";
+            ProviderSetup remote = factory.Resolve(settings);
+            Assert.False(remote.Local);
+            Assert.Equal("api.openai.com", remote.NoticeTarget);
+            Assert.Equal("OpenAI", remote.DisplayName);
+
+            settings.ProtectedKeys["openai-compatible"] = "AAAAAAAAAAAAAAAA";
+            Assert.Equal("bad-key", factory.Resolve(settings).Reason);
+
+            settings.OpenAiBaseUrl = "localhost:11434";
+            Assert.Equal("bad-endpoint", factory.Resolve(settings).Reason);
+        }
+
+        [Fact]
+        public void A_local_server_that_is_not_running_gets_its_own_advice()
+        {
+            string local = ChatText.Describe(new ProviderException(ProviderErrorKind.Network), local: true);
+            string remote = ChatText.Describe(new ProviderException(ProviderErrorKind.Network));
+
+            Assert.Contains("Ollama", local);
+            Assert.DoesNotContain("Ollama", remote);
+            Assert.Contains("ollama pull", ChatText.Describe(new ProviderException(ProviderErrorKind.ModelNotFound, 404), local: true));
         }
 
         [Fact]

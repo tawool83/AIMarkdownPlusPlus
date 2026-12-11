@@ -658,7 +658,9 @@ namespace AIMarkdownPlusPlus
 
         private void ShowSettings()
         {
-            using (var dialog = new SettingsDialog(_settings.Current))
+            // [연결 확인]은 채팅 모듈의 공급자 묶음이 한다. 설정 창은 공급자를 모른다.
+            var chat = _slots[1].Module as ChatModule;
+            using (var dialog = new SettingsDialog(_settings.Current, chat != null ? chat.ConnectionProbe : null))
             {
                 if (dialog.ShowDialog(new NppWindow()) != DialogResult.OK) return;
                 _settings.Update(dialog.ApplyTo);

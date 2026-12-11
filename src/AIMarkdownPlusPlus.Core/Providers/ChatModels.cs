@@ -91,6 +91,20 @@ namespace AIMarkdownPlusPlus.Core.Providers
         void OnThinking(bool active);
     }
 
+    /// <summary>공급자가 알려 준 모델 하나.</summary>
+    public sealed class ModelInfo
+    {
+        public ModelInfo(string id, string displayName = null)
+        {
+            Id = id ?? "";
+            DisplayName = string.IsNullOrEmpty(displayName) ? Id : displayName;
+        }
+
+        public string Id { get; }
+
+        public string DisplayName { get; }
+    }
+
     /// <summary>
     /// AI 공급자. 조각은 sink로, 끝난 결과는 반환값으로 준다.
     /// 취소는 OperationCanceledException으로, 실패는 ProviderException으로 끝난다. 그 밖의 예외를 내지 않는다.
@@ -101,5 +115,11 @@ namespace AIMarkdownPlusPlus.Core.Providers
         string Name { get; }
 
         Task<ChatResult> StreamAsync(ChatRequest request, IChatStreamSink sink, CancellationToken cancellation);
+
+        /// <summary>
+        /// 쓸 수 있는 모델 목록. 설정 창의 [연결 확인]이 부른다(연결과 키를 함께 확인한다).
+        /// 다시 시도하지 않는다: 사람이 기다리고 있다.
+        /// </summary>
+        Task<IReadOnlyList<ModelInfo>> ListModelsAsync(CancellationToken cancellation);
     }
 }
