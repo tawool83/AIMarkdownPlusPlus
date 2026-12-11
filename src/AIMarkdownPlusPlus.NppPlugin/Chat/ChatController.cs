@@ -39,6 +39,14 @@ namespace AIMarkdownPlusPlus.Chat
         internal const int MaxToolCalls = 25;
         internal const int MaxToolChars = 300000;
 
+        /// <summary>도구를 받지 않는다고 한 모델(공급자|엔드포인트 이름|모델). UI 스레드에서만 쓴다.</summary>
+        private readonly HashSet<string> _noToolModels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private static string ToolModelKey(ProviderSetup setup)
+        {
+            return setup.Name + "|" + setup.DisplayName + "|" + setup.Model;
+        }
+
         /// <summary>패널에 보이는 변경안 비교 글의 줄 수.</summary>
         private const int PreviewLines = 80;
 
@@ -58,6 +66,9 @@ namespace AIMarkdownPlusPlus.Chat
 
             /// <summary>도구 상한에 닿아 루프를 멈췄다.</summary>
             public bool LimitReached;
+
+            /// <summary>모델이 도구를 받지 않아 도구 없이 다시 물었다. Design Ref: workspace-chat §15.8</summary>
+            public bool ToolsUnsupported;
 
             /// <summary>받는 중의 HTML 변환이 백그라운드에서 돌고 있다. 그동안 온 조각은 다음 차례에 한꺼번에 그린다.</summary>
             public bool Rendering;
@@ -672,7 +683,8 @@ namespace AIMarkdownPlusPlus.Chat
             answer.Model = setup.Model;
 
             // 작업 폴더가 있으면 그 안을 읽는 도구를 준다. Design Ref: workspace-chat §15.4
-            WorkspaceTools tools = setup.SupportsTools && _workspace != null && _workspace.Exists()
+            // 도구를 받지 않는다고 한 모델에는 처음부터 주지 않는다(Notepad++를 다시 켜면 다시 시도한다).
+            WorkspaceTools tools = setup.SupportsTools && !_noToolModels.Contains(ToolModelKey(setup)) && _workspace != null && _workspace.Exists()
                 ? new WorkspaceTools(_workspace, ToolFileTypes.Parse(_context.Settings.Current.ToolFileExtensions), _context.Settings.Current.ToolReadLines)
                 : null;
             var request = new ChatRequest
@@ -732,7 +744,24 @@ namespace AIMarkdownPlusPlus.Chat
                     MaxTokens = first.MaxTokens,
                     Tools = first.Tools,
                 };
-                ChatResult result = provider.StreamAsync(request, run, cancellation).GetAwaiter().GetResult();
+                ChatResult result;
+                try
+                {
+                    result = provider.StreamAsync(request, run, cancellation).GetAwaiter().GetResult();
+                }
+                catch (ProviderException ex) when (ex.Kind == ProviderErrorKind.ToolsUnsupported && request.Tools != null && run.Steps.Count == 0)
+                {
+                    // 도구를 받지 않는 모델이다. 도구와 작업 폴더 안내를 빼고 같은 질문을 다시 묻는다. Design Ref: workspace-chat §15.8
+                    run.ToolsUnsupported = true;
+                    request = new ChatRequest
+                    {
+                        Model = first.Model,
+                        System = ChatText.SystemPrompt,
+                        Turns = first.Turns,
+                        MaxTokens = first.MaxTokens,
+                    };
+                    return provider.StreamAsync(request, run, cancellation).GetAwaiter().GetResult();
+                }
                 if (result.Stop != StopKind.ToolUse || tools == null) return result;
 
                 if (warned)
@@ -882,6 +911,12 @@ namespace AIMarkdownPlusPlus.Chat
             string prefix = "provider=" + run.Setup.Name + ", model=" + run.Setup.Model;
 
             answer.Steps = run.Steps;
+            if (run.ToolsUnsupported)
+            {
+                _noToolModels.Add(ToolModelKey(run.Setup));
+                Logger.Info("Chat tools: unsupported by the model, answered without tools");
+                if (_context.Web.IsReady) _context.Web.Post("chat.notice", new { text = ChatText.ToolsUnsupported(run.Setup.Model), kind = "info" });
+            }
             if (result != null)
             {
                 // 도구를 불렀으면 모든 차례의 글을 이은 것이 답이다.

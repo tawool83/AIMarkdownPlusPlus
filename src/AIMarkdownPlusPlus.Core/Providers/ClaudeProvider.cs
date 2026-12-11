@@ -96,8 +96,20 @@ namespace AIMarkdownPlusPlus.Core.Providers
             }
 
             var messages = new JArray();
-            foreach (ChatTurn turn in request.Turns ?? new ChatTurn[0])
+            IReadOnlyList<ChatTurn> turns = request.Turns ?? new ChatTurn[0];
+            bool skipResults = false;
+            for (int i = 0; i < turns.Count; i++)
             {
+                ChatTurn turn = turns[i];
+                // 다른 공급자가 도구를 부른 차례는 블록을 다시 보낼 수 없다. 그 차례와 결과를 빼고 글로 된 답만으로 잇는다.
+                if (turn.Role == ChatRole.Assistant && turn.Provider != ProviderName && i + 1 < turns.Count && turns[i + 1].ToolResults != null)
+                {
+                    skipResults = true;
+                    continue;
+                }
+                if (turn.ToolResults != null && skipResults) continue;
+                skipResults = false;
+
                 if (turn.Role == ChatRole.User && turn.ToolResults != null)
                 {
                     // 결과 블록만 넣는다. 앞에 글을 넣으면 400이다.
@@ -126,7 +138,7 @@ namespace AIMarkdownPlusPlus.Core.Providers
                 messages.Add(new JObject
                 {
                     ["role"] = "assistant",
-                    ["content"] = blocks != null && blocks.Count > 0 ? (JToken)blocks : turn.Text,
+                    ["content"] = blocks != null && blocks.Count > 0 ? (JToken)blocks : (turn.Text.Length > 0 ? turn.Text : "(답 없음)"),
                 });
             }
             body["messages"] = messages;

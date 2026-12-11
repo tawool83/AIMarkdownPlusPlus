@@ -31,7 +31,10 @@ namespace AIMarkdownPlusPlus.Chat
         /// <summary>이 PC 안의 서버(Ollama, LM Studio)인가. 오류 안내가 달라진다.</summary>
         public bool Local { get; set; }
 
-        /// <summary>작업 폴더의 도구를 줄 수 있는가. OpenAI 호환은 module-14까지 false. Design Ref: workspace-chat §15.2</summary>
+        /// <summary>
+        /// 작업 폴더의 도구를 줄 수 있는가. Claude와 OpenAI 호환 모두 준다. 모델이 도구를 받지 않으면
+        /// ChatController가 도구 없이 다시 묻고 그 모델을 기억한다. Design Ref: workspace-chat §15.2, §15.8
+        /// </summary>
         public bool SupportsTools { get; set; }
 
         /// <summary>공급자를 만든다. 평문 키는 이때 풀어서 공급자에게만 넘긴다.</summary>
@@ -152,6 +155,7 @@ namespace AIMarkdownPlusPlus.Chat
                 DisplayName = DisplayNameOf(baseUrl),
                 Model = settings.OpenAiModel,
                 Local = OpenAiCompatibleProvider.IsLocal(baseUrl),
+                SupportsTools = true,
             };
 
             if (!OpenAiCompatibleProvider.IsValidBaseUrl(baseUrl))

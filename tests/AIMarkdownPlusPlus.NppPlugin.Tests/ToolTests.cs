@@ -371,9 +371,10 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         }
 
         [Fact]
-        public void The_OpenAI_compatible_body_leaves_tool_turns_out()
+        public void The_OpenAI_compatible_body_leaves_tool_turns_out_without_tools()
         {
             ChatRequest request = ToolRequest();
+            request.Tools = null;
             var turns = request.Turns.ToList();
             turns.Add(new ChatTurn(ChatRole.Assistant, "찾아볼게요\n\n1건 있습니다", "claude"));
             turns.Add(new ChatTurn(ChatRole.User, "고마워"));
@@ -384,6 +385,56 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Null(body["tools"]);
             Assert.Equal(new[] { "user", "assistant", "user" }, body["messages"].Select(message => (string)message["role"]));
             Assert.Equal("찾아볼게요\n\n1건 있습니다", (string)body["messages"][1]["content"]);
+        }
+
+        [Fact]
+        public void The_OpenAI_compatible_body_sends_functions_calls_and_tool_messages()
+        {
+            JObject body = OpenAiCompatibleProvider.BuildBody(ToolRequest());
+
+            JArray tools = (JArray)body["tools"];
+            Assert.Equal(4, tools.Count);
+            Assert.Equal("function", (string)tools[0]["type"]);
+            Assert.Equal("list_files", (string)tools[0]["function"]["name"]);
+            Assert.NotNull(tools[0]["function"]["parameters"]);
+            Assert.Null(tools[0]["strict"]);
+
+            JArray messages = (JArray)body["messages"];
+            Assert.Equal(new[] { "user", "assistant", "tool", "tool" }, messages.Select(message => (string)message["role"]));
+            JToken call = messages[1]["tool_calls"][0];
+            Assert.Equal("찾아볼게요", (string)messages[1]["content"]);
+            Assert.Equal("toolu_1", (string)call["id"]);
+            Assert.Equal("function", (string)call["type"]);
+            Assert.Equal("search_text", (string)call["function"]["name"]);
+            Assert.Equal("{\"query\":\"장애\"}", (string)call["function"]["arguments"]);   // 글로 된 JSON
+            Assert.Equal("toolu_1", (string)messages[2]["tool_call_id"]);
+            Assert.Equal("1건", (string)messages[2]["content"]);
+            Assert.Equal("오류: 없음", (string)messages[3]["content"]);
+        }
+
+        [Fact]
+        public void Claude_leaves_out_tool_turns_another_provider_made()
+        {
+            var raw = JArray.Parse("[{\"type\":\"tool_use\",\"id\":\"call_0\",\"name\":\"list_files\",\"input\":{}}]");
+            var request = new ChatRequest
+            {
+                Model = "claude-opus-5-5",
+                MaxTokens = 1000,
+                Tools = DefaultDefinitions(),
+                Turns = new[]
+                {
+                    new ChatTurn(ChatRole.User, "목록"),
+                    new ChatTurn(ChatRole.Assistant, "", OpenAiCompatibleProvider.ProviderName, raw),
+                    ChatTurn.ForToolResults(new[] { new ToolResult("call_0", "a.md", false) }),
+                    new ChatTurn(ChatRole.Assistant, "a.md 하나입니다", OpenAiCompatibleProvider.ProviderName),
+                    new ChatTurn(ChatRole.User, "고마워"),
+                },
+            };
+
+            JArray messages = (JArray)ClaudeProvider.BuildBody(request)["messages"];
+
+            Assert.Equal(new[] { "user", "assistant", "user" }, messages.Select(message => (string)message["role"]));
+            Assert.Equal("a.md 하나입니다", (string)messages[1]["content"]);
         }
     }
 }

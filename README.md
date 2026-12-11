@@ -37,7 +37,9 @@ Notepad++ 안에서 Markdown을 미리 보고, 작업 폴더의 문서를 AI 채
 - 대화는 작업 폴더마다 따로 저장된다. 패널을 열면 그 폴더의 마지막 대화가 이어지고, 위쪽 막대에서 지난 대화를 고르거나 지운다.
 - 공급자로 **OpenAI 호환**을 고르면 Ollama, LM Studio 같은 이 PC의 로컬 모델이나 OpenAI를 쓴다. 엔드포인트는 `/v1`까지 적고(Ollama 기본 `http://localhost:11434/v1`), 로컬 서버는 키가 없어도 된다.
   설정 창의 [연결 확인]이 모델 목록을 불러와 고르게 해 준다. Ollama가 꺼져 있으면 "실행 중이 아닌 것 같습니다"라고 알려 준다.
-- 작업 폴더가 있으면 Claude가 그 안의 문서를 스스로 찾아보고 읽는다(파일 목록, 글 찾기, 읽기). 답 위의 접힌 "도구 N번"에
+- 작업 폴더가 있으면 AI가 그 안의 문서를 스스로 찾아보고 읽는다(파일 목록, 글 찾기, 읽기). OpenAI 호환(Ollama 등)도
+  도구 호출을 지원하는 모델이면 같다(Ollama라면 qwen2.5, qwen3, llama3.1 등). 지원하지 않는 모델이면 대화로만 답하고 그렇다고 알려 준다.
+  Ollama는 문맥 길이가 작으면 앞부분을 조용히 버려 도구를 잘 못 쓴다. `OLLAMA_CONTEXT_LENGTH=16384`처럼 늘려 두는 것이 좋다. 답 위의 접힌 "도구 N번"에
   무엇을 읽었는지 나오고, 근거(`파일:줄`)를 누르면 Notepad++에서 그 줄이 열린다. 읽는 것은 "AI가 읽을 확장자"의 파일뿐이고,
   한 번에 읽는 줄 수는 설정의 "한 번에 읽을 줄 수"(기본 2,000줄)다.
 - 파일을 고쳐 달라고 하면 Claude는 바로 고치지 않고 **변경안**을 낸다. 답 아래 카드에 파일별 바뀌는 줄 수와 미리 보기가 나오고,
@@ -174,6 +176,9 @@ $env:AIMDPP_SMOKE_AI = 'settings'
 Remove-Item Env:AIMDPP_SMOKE_AI; Stop-Process $server.Id
 ```
 
+설정에 `"WorkFolder":"<폴더>"`를 더하면 가짜 서버가 `list_files`를 불러 도구 흐름까지 확인한다(로그 `Chat tool: name=list_files`).
+모델을 `fake-notools`로 하면 "도구를 지원하지 않는" 모델을 흉내 낸다(로그 `Chat tools: unsupported by the model`).
+
 실제 공급자로 확인할 때(`settings` 모드, 설정 파일의 키를 쓴다)는 `AIMDPP_SMOKE_QUESTION`으로 질문을 정하고,
 `AIMDPP_SMOKE_APPLY=apply`(답의 변경안을 모두 적용), `diff`(비교 탭을 연다), `revert`(적용한 뒤 되돌린다. 확인 창은 직접 누른다)를 더한다. 답을 기다릴 시간은
 `AIMDPP_SMOKE_ANSWER_SECONDS`(기본 45초)다. 작업 폴더는 저장소가 아닌 시험용 폴더로 준다.
@@ -270,6 +275,9 @@ Remove-Item Env:AIMDPP_SMOKE_AI; Stop-Process $server.Id
 - [ ] Ollama를 켜고 모델을 하나 받은 뒤(`ollama pull llama3.2`) [연결 확인]을 누르면 그 모델이 목록에 나오고 모델 칸에 들어간다
 - [ ] 저장하고 질문하면 전송 확인 창 없이 답이 흘러나온다. 헤더에 "Ollama · 모델 이름"이 보인다
 - [ ] 받지 않은 모델 이름을 적고 보내면 `ollama pull` 안내가 나온다. 답을 받는 중에 Ollama를 끄면 연결 오류와 [다시 시도]가 나온다
+- [ ] 작업 폴더를 정하고 도구를 지원하는 모델(예: `qwen3`)로 "이 폴더의 문서 목록을 알려줘"를 보내면 "도구 N번"이 나온다
+- [ ] 같은 모델로 파일 하나를 고쳐 달라고 하면 변경안 카드가 나오고 [적용]·[되돌리기]가 된다
+- [ ] 도구를 지원하지 않는 모델(예: `gemma2`)로 보내면 대화로 답하고 "도구 호출을 지원하지 않아" 안내가 나온다
 - [ ] LM Studio(`http://localhost:1234/v1`)에서도 같다
 - [ ] (선택) OpenAI(`https://api.openai.com/v1`)와 키로 묻는다. 처음 보낼 때 api.openai.com으로의 전송 확인 창이 뜬다
 

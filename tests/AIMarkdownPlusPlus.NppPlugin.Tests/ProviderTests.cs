@@ -838,6 +838,69 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Equal(valid, OpenAiCompatibleProvider.IsValidBaseUrl(baseUrl));
             if (valid) Assert.Equal(local, OpenAiCompatibleProvider.IsLocal(baseUrl));
         }
+
+        // ── 도구 호출. Design Ref: workspace-chat §15.8 ─────────────────────────
+
+        private static string Chunk(string delta, string finish = null)
+        {
+            return "data: {\"model\":\"qwen3\",\"choices\":[{\"index\":0,\"delta\":" + delta + ",\"finish_reason\":" +
+                   (finish == null ? "null" : "\"" + finish + "\"") + "}]}\n\n";
+        }
+
+        [Fact]
+        public async Task Streamed_tool_call_parts_are_joined_into_calls_and_raw_blocks()
+        {
+            _handler.ReplyEvents(
+                Chunk("{\"content\":\"찾아볼게요\"}") +
+                Chunk("{\"tool_calls\":[{\"index\":0,\"id\":\"call_a\",\"type\":\"function\",\"function\":{\"name\":\"search_text\",\"arguments\":\"\"}}]}") +
+                Chunk("{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"query\\\":\"}}]}") +
+                Chunk("{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"장애\\\"}\"}}]}") +
+                Chunk("{\"tool_calls\":[{\"index\":1,\"id\":\"call_b\",\"function\":{\"name\":\"list_files\",\"arguments\":\"\"}}]}") +
+                Chunk("{}", "tool_calls") +
+                "data: [DONE]\n\n");
+
+            ChatResult result = await Provider().StreamAsync(Request(), _sink, CancellationToken.None);
+
+            Assert.Equal(StopKind.ToolUse, result.Stop);
+            Assert.Equal("찾아볼게요", result.Text);
+            Assert.Equal(new[] { "call_a", "call_b" }, result.ToolCalls.Select(call => call.Id));
+            Assert.Equal("search_text", result.ToolCalls[0].Name);
+            Assert.Equal("장애", (string)result.ToolCalls[0].Input["query"]);
+            Assert.Empty(result.ToolCalls[1].Input.Properties());
+            Assert.Equal(new[] { "text", "tool_use", "tool_use" }, result.Raw.Select(block => (string)block["type"]));
+            Assert.Equal("call_b", (string)result.Raw[2]["id"]);
+        }
+
+        [Fact]
+        public async Task Whole_calls_with_object_arguments_and_a_stop_reason_still_count_as_tool_use()
+        {
+            // Ollama는 호출을 한 조각에 통째로 보내고, index가 모두 0이며, finish_reason을 "stop"으로 주기도 한다.
+            _handler.ReplyEvents(
+                Chunk("{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"read_file\",\"arguments\":{\"path\":\"a.md\"}}}," +
+                      "{\"index\":0,\"id\":\"call_2\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"b.md\\\"}\"}}]}") +
+                Chunk("{\"tool_calls\":[{\"index\":1,\"id\":\"call_3\",\"function\":{\"name\":\"list_files\",\"arguments\":\"not json\"}}]}") +
+                Chunk("{}", "stop") +
+                "data: [DONE]\n\n");
+
+            ChatResult result = await Provider().StreamAsync(Request(), _sink, CancellationToken.None);
+
+            Assert.Equal(StopKind.ToolUse, result.Stop);
+            Assert.Equal(new[] { "a.md", "b.md" }, result.ToolCalls.Take(2).Select(call => (string)call.Input["path"]));
+            Assert.Equal(new[] { "call_1", "call_2" }, result.ToolCalls.Take(2).Select(call => call.Id));
+            Assert.Equal(3, result.ToolCalls.Count);
+            Assert.Null(result.ToolCalls[2].Input);   // 못 읽은 인자는 도구가 오류 결과로 돌려준다
+        }
+
+        [Fact]
+        public async Task A_model_without_tool_support_is_its_own_error_kind()
+        {
+            _handler.Reply(HttpStatusCode.BadRequest,
+                "{\"error\":{\"message\":\"registry.ollama.ai/library/gemma2:latest does not support tools\",\"type\":\"api_error\"}}");
+
+            var ex = await Assert.ThrowsAsync<ProviderException>(() => Provider().StreamAsync(Request(), _sink, CancellationToken.None));
+
+            Assert.Equal(ProviderErrorKind.ToolsUnsupported, ex.Kind);
+        }
     }
 
     /// <summary>Claude의 모델 목록. Design Ref: workspace-chat §14.4 모델 목록</summary>

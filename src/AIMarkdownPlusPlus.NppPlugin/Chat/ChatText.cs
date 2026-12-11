@@ -88,6 +88,8 @@ namespace AIMarkdownPlusPlus.Chat
                     return "보내는 내용이 너무 큽니다. 내용을 줄이거나 새 대화를 시작해 주세요.";
                 case ProviderErrorKind.InvalidRequest:
                     return "요청이 거절됐습니다." + Detail(error.ServerMessage);
+                case ProviderErrorKind.ToolsUnsupported:
+                    return ToolsUnsupported(null);
                 case ProviderErrorKind.RateLimit:
                     return error.ErrorCode == "enforced_spend_limit_reached"
                         ? "이번 달 사용 한도에 도달해 요청이 거절됐습니다."
@@ -103,6 +105,16 @@ namespace AIMarkdownPlusPlus.Chat
                 default:
                     return "서버의 응답을 이해하지 못했습니다.";
             }
+        }
+
+        /// <summary>
+        /// 모델이 도구 호출을 받지 않아 도구 없이 답했을 때의 안내. Design Ref: workspace-chat §15.8
+        /// </summary>
+        public static string ToolsUnsupported(string model)
+        {
+            return "이 모델" + (string.IsNullOrEmpty(model) ? "" : "(" + model + ")") + "은 도구 호출을 지원하지 않아, " +
+                   "작업 폴더의 파일을 찾아보거나 고치지 않고 대화로만 답했습니다. 파일 작업을 하려면 도구를 지원하는 모델" +
+                   "(Ollama라면 qwen2.5, qwen3, llama3.1 등)을 설정에서 골라 주세요.";
         }
 
         private static string Detail(string serverMessage)

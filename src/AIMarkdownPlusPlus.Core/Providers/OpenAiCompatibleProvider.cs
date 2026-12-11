@@ -18,8 +18,10 @@ namespace AIMarkdownPlusPlus.Core.Providers
     ///
     /// - baseUrl은 /v1까지 포함한다(Ollama http://localhost:11434/v1).
     /// - 키가 있으면 Authorization: Bearer, 없으면 보내지 않는다(로컬 서버).
-    /// - 서버마다 받는 선택 옵션이 달라 model, messages, stream 말고는 보내지 않는다.
-    /// - Raw는 쓰지 않는다. 이력은 글만 보낸다.
+    /// - 서버마다 받는 선택 옵션이 달라 model, messages, stream, tools 말고는 보내지 않는다.
+    /// - 도구(function calling, Design Ref: workspace-chat §15.8): tools는 {type:"function", function:{name, description, parameters}}.
+    ///   도구를 부른 답의 Raw는 Claude와 같은 꼴의 블록([{type:"text"}, {type:"tool_use", id, name, input}])으로 남긴다.
+    ///   그래서 Claude가 부른 차례도 이 공급자로 이어 보낼 수 있다(생각 블록 등 다른 블록은 버린다).
     /// </summary>
     public sealed class OpenAiCompatibleProvider : IAiProvider
     {
@@ -69,28 +71,103 @@ namespace AIMarkdownPlusPlus.Core.Providers
             {
                 messages.Add(new JObject { ["role"] = "system", ["content"] = request.System });
             }
+            bool withTools = request.Tools != null && request.Tools.Count > 0;
             IReadOnlyList<ChatTurn> turns = request.Turns ?? new ChatTurn[0];
+            bool skipResults = false;
             for (int i = 0; i < turns.Count; i++)
             {
                 ChatTurn turn = turns[i];
-                // 도구 차례(도구를 부른 assistant 차례와 그 결과)는 보내지 않는다. 글로 된 답만으로 이어진다.
-                // 도구 호출은 module-14에서 붙인다. Design Ref: workspace-chat §15.2
-                if (turn.ToolResults != null) continue;
-                if (turn.Role == ChatRole.Assistant && i + 1 < turns.Count && turns[i + 1].ToolResults != null) continue;
+                if (turn.ToolResults != null)
+                {
+                    if (skipResults) continue;
+                    // 결과마다 tool 메시지 하나. 오류는 글 앞에 적는다(형식에 오류 표시가 없다).
+                    foreach (ToolResult result in turn.ToolResults)
+                    {
+                        messages.Add(new JObject
+                        {
+                            ["role"] = "tool",
+                            ["tool_call_id"] = result.ToolUseId,
+                            ["content"] = result.IsError ? "오류: " + result.Content : result.Content,
+                        });
+                    }
+                    continue;
+                }
 
+                bool callsTools = turn.Role == ChatRole.Assistant && i + 1 < turns.Count && turns[i + 1].ToolResults != null;
+                if (callsTools)
+                {
+                    // 도구 없이 보낼 때나 부른 도구를 읽을 수 없는 차례(다른 꼴의 Raw)는 그 차례와 결과를 뺀다. 글로 된 답만으로 이어진다.
+                    JArray calls = withTools ? ToolCallsOf(turn.Raw) : null;
+                    skipResults = calls == null || calls.Count == 0;
+                    if (skipResults) continue;
+                    messages.Add(new JObject
+                    {
+                        ["role"] = "assistant",
+                        ["content"] = TextOf(turn),
+                        ["tool_calls"] = calls,
+                    });
+                    continue;
+                }
+
+                skipResults = false;
+                string content = turn.Role == ChatRole.User ? turn.Text : TextOf(turn);
+                if (turn.Role == ChatRole.Assistant && content.Length == 0) content = "(답 없음)";
                 messages.Add(new JObject
                 {
                     ["role"] = turn.Role == ChatRole.User ? "user" : "assistant",
-                    ["content"] = turn.Text,
+                    ["content"] = content,
                 });
             }
 
-            return new JObject
+            var body = new JObject
             {
                 ["model"] = request.Model,
                 ["messages"] = messages,
                 ["stream"] = true,
             };
+            if (withTools)
+            {
+                body["tools"] = new JArray(request.Tools.Select(tool => new JObject
+                {
+                    ["type"] = "function",
+                    ["function"] = new JObject
+                    {
+                        ["name"] = tool.Name,
+                        ["description"] = tool.Description,
+                        ["parameters"] = tool.InputSchema.DeepClone(),
+                    },
+                }));
+            }
+            return body;
+        }
+
+        /// <summary>assistant 차례의 글. 없으면 Raw의 text 블록을 잇는다.</summary>
+        private static string TextOf(ChatTurn turn)
+        {
+            if (turn.Text.Length > 0 || turn.Raw == null) return turn.Text;
+            return string.Concat(turn.Raw.OfType<JObject>().Where(block => (string)block["type"] == "text").Select(block => (string)block["text"]));
+        }
+
+        /// <summary>Raw의 tool_use 블록 → tool_calls. 없으면 빈 배열.</summary>
+        internal static JArray ToolCallsOf(JArray raw)
+        {
+            var calls = new JArray();
+            if (raw == null) return calls;
+            foreach (JObject block in raw.OfType<JObject>().Where(item => (string)item["type"] == "tool_use"))
+            {
+                JToken input = block["input"];
+                calls.Add(new JObject
+                {
+                    ["id"] = (string)block["id"],
+                    ["type"] = "function",
+                    ["function"] = new JObject
+                    {
+                        ["name"] = (string)block["name"],
+                        ["arguments"] = input == null || input.Type == JTokenType.Null ? "{}" : input.ToString(Formatting.None),
+                    },
+                });
+            }
+            return calls;
         }
 
         private HttpRequestMessage CreateRequest(HttpMethod method, string path, string json)
@@ -167,7 +244,17 @@ namespace AIMarkdownPlusPlus.Core.Providers
         {
             private readonly IChatStreamSink _sink;
             private readonly StringBuilder _text = new StringBuilder();
+            private readonly List<CallBuilder> _calls = new List<CallBuilder>();
             private bool _thinking;
+
+            /// <summary>조각으로 오는 tool_calls 하나. index로 모은다.</summary>
+            private sealed class CallBuilder
+            {
+                public int Index;
+                public string Id;
+                public string Name = "";
+                public readonly StringBuilder Arguments = new StringBuilder();
+            }
 
             public StreamState(IChatStreamSink sink)
             {
@@ -213,16 +300,67 @@ namespace AIMarkdownPlusPlus.Core.Providers
                         _text.Append(content);
                         _sink.OnText(content);
                     }
+
+                    var calls = delta["tool_calls"] as JArray;
+                    if (calls != null)
+                    {
+                        SetThinking(false);
+                        foreach (JObject call in calls.OfType<JObject>()) AddCallPart(call);
+                    }
                 }
 
                 string finish = (string)choice["finish_reason"];
                 if (!string.IsNullOrEmpty(finish)) FinishReason = finish;
             }
 
+            /// <summary>
+            /// tool_calls 조각 하나. 같은 index면 이어 붙인다. 한 번에 통째로 보내는 서버(Ollama)는 index가 모두 0이기도 해서,
+            /// 같은 index에 다른 id가 오면 새 호출로 본다. arguments를 객체로 주는 서버도 받는다.
+            /// </summary>
+            private void AddCallPart(JObject part)
+            {
+                int index = (int?)part["index"] ?? _calls.Count;
+                string id = (string)part["id"];
+                CallBuilder builder = _calls.LastOrDefault(call => call.Index == index);
+                if (builder == null || (!string.IsNullOrEmpty(id) && builder.Id != null && builder.Id != id))
+                {
+                    builder = new CallBuilder { Index = index };
+                    _calls.Add(builder);
+                }
+                if (!string.IsNullOrEmpty(id)) builder.Id = id;
+
+                JToken function = part["function"];
+                if (function == null || function.Type != JTokenType.Object) return;
+                string name = (string)function["name"];
+                if (!string.IsNullOrEmpty(name) && builder.Name.Length == 0) builder.Name = name;
+                JToken arguments = function["arguments"];
+                if (arguments == null || arguments.Type == JTokenType.Null) return;
+                if (arguments.Type == JTokenType.String) builder.Arguments.Append((string)arguments);
+                else builder.Arguments.Append(arguments.ToString(Formatting.None));
+            }
+
             public ChatResult Finish()
             {
                 SetThinking(false);
                 Result.Text = _text.ToString();
+                if (_calls.Count > 0 && FinishReason != "length" && FinishReason != "content_filter")
+                {
+                    // 도구를 불렀다. finish_reason이 "stop"으로 오는 서버도 있어 호출이 있으면 도구 차례로 본다.
+                    var raw = new JArray();
+                    if (Result.Text.Length > 0) raw.Add(new JObject { ["type"] = "text", ["text"] = Result.Text });
+                    for (int i = 0; i < _calls.Count; i++)
+                    {
+                        CallBuilder call = _calls[i];
+                        string id = string.IsNullOrEmpty(call.Id) ? "call_" + i : call.Id;
+                        JObject input = ParseArguments(call.Arguments.ToString());
+                        Result.ToolCalls.Add(new ToolCall(id, call.Name, input));
+                        raw.Add(new JObject { ["type"] = "tool_use", ["id"] = id, ["name"] = call.Name, ["input"] = input ?? new JObject() });
+                    }
+                    Result.Raw = raw;
+                    Result.Stop = StopKind.ToolUse;
+                    return Result;
+                }
+
                 switch (FinishReason)
                 {
                     case "length":
@@ -241,6 +379,20 @@ namespace AIMarkdownPlusPlus.Core.Providers
                         break;
                 }
                 return Result;
+            }
+
+            /// <summary>arguments(JSON 글) → 객체. 비었으면 빈 객체, 못 읽으면 null(도구가 오류 결과를 준다).</summary>
+            private static JObject ParseArguments(string arguments)
+            {
+                if (string.IsNullOrWhiteSpace(arguments)) return new JObject();
+                try
+                {
+                    return JToken.Parse(arguments) as JObject;
+                }
+                catch (JsonException)
+                {
+                    return null;
+                }
             }
 
             private void SetThinking(bool active)
@@ -351,6 +503,11 @@ namespace AIMarkdownPlusPlus.Core.Providers
         private static ProviderErrorKind KindOf(int? status, string type, string code, string message)
         {
             if (code == "model_not_found") return ProviderErrorKind.ModelNotFound;
+            // Ollama: "registry.ollama.ai/library/gemma2:latest does not support tools"
+            if (message != null && message.IndexOf("does not support tools", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return ProviderErrorKind.ToolsUnsupported;
+            }
             if (code == "insufficient_quota") return ProviderErrorKind.Billing;
             if (code == "context_length_exceeded") return ProviderErrorKind.TooLarge;
             if (type == "authentication_error" || code == "invalid_api_key") return ProviderErrorKind.Auth;

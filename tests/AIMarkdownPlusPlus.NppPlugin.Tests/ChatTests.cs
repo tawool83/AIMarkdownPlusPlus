@@ -1425,6 +1425,35 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             _chat.ContinueTools();   // 마지막 답이 멈춘 답이 아니면 아무 일도 없다
             Assert.Equal(4, _chat.Session.Messages.Count);
         }
+
+        [Fact]
+        public void A_model_without_tools_is_asked_again_without_them_and_remembered()
+        {
+            _setup.SupportsTools = true;
+            _chat.SetWorkFolder(MakeNotes());
+            _provider.Answer = (request, sink, cancellation) =>
+            {
+                if (request.Tools != null) throw new ProviderException(ProviderErrorKind.ToolsUnsupported, 400);
+                return new ChatResult { Stop = StopKind.Completed, Text = "대화로만 답합니다" };
+            };
+
+            _chat.OnWebReady();
+            _chat.Send("정리해줘");
+
+            // 도구를 빼고 같은 질문을 다시 물었다. 작업 폴더 안내도 뺀다. Design Ref: workspace-chat §15.8
+            Assert.Equal(2, _provider.Requests.Count);
+            Assert.Null(_provider.Requests[1].Tools);
+            Assert.Equal(ChatText.SystemPrompt, _provider.Requests[1].System);
+            Assert.Equal(_provider.Requests[0].Turns.Count, _provider.Requests[1].Turns.Count);
+            Assert.Equal(ChatMessageState.Completed, _chat.Session.Messages[1].State);
+            Assert.Equal("info", (string)_web.Last("chat.notice")["kind"]);
+            Assert.Contains("도구 호출을 지원하지 않아", (string)_web.Last("chat.notice")["text"]);
+
+            // 같은 모델에는 다음부터 도구를 주지 않는다.
+            _chat.Send("하나 더");
+            Assert.Equal(3, _provider.Requests.Count);
+            Assert.Null(_provider.Requests[2].Tools);
+        }
     }
 
     /// <summary>Design Ref: workspace-chat §14.9, §14.14의 C14 - 답의 Markdown과 코드 블록 목록</summary>

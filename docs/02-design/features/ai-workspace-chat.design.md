@@ -1416,7 +1416,7 @@ ToolResult     { ToolUseId, Content, IsError }               ChatTurn.ToolResult
 - Claude: 도구마다 `strict: true`(입력이 스키마를 벗어나지 않는다). `eager_input_streaming`은 켜지 않는다(입력이 작다. 켜면 덜 온 입력을 다뤄야 한다). `tool_choice`는 보내지 않는다(기본 `auto`. 기본 모델에서 `any`, `tool`은 400).
 - `stop_reason: tool_use` → `StopKind.ToolUse`. 받은 내용 블록(`Raw`)은 그대로 다음 요청의 assistant 차례로 보내고, 그 뒤 user 차례에 `tool_result` 블록만(호출마다 하나, 같은 순서) 넣는다. 결과 앞에 글을 넣지 않는다.
 - `max_tokens`, `refusal`로 끝났으면 tool_use 블록이 있어도 실행하지 않는다.
-- OpenAI 호환은 module-14까지 도구를 보내지 않는다. 이력에 도구 차례가 있으면(공급자를 바꾼 경우) 도구 차례를 빼고 글만 보낸다.
+- ~~OpenAI 호환은 module-14까지 도구를 보내지 않는다.~~ module-14부터 보낸다(§15.8). 도구 없이 보낼 때만 도구 차례를 빼고 글만 보낸다.
 
 ### 15.3 도구 (Core/Tasks/WorkspaceTools)
 
@@ -1490,6 +1490,21 @@ ToolResult     { ToolUseId, Content, IsError }               ChatTurn.ToolResult
 - 기록: 파일에 `appliedHash`, `created`, `content`(새 파일). 답에 `toolLimit`.
 - 시험: 단위(새 파일 제안·검사·만들기·그새 생긴 파일, 되돌리기의 원본 복원·바뀐 파일 거부·사본 없음, 백업 없으면 쓰지 않음, 보관 기간·개수, 컨트롤러의 되돌리기 확인·다시 적용·저장 안 한 수정·`<changes>`, 다시 연 대화에서 새 파일 되돌리기, 상한에서 멈춤과 [계속]의 이력). 실제 Claude(2026-12-11): 한 파일 수정 + 새 파일 변경안을 적용하고 [되돌리기] → 확인 → 두 파일이 적용 전과 바이트까지 같고 새 파일이 지워짐. [계속]은 실제 모델로 25번을 채우지 않아 단위 시험으로만 확인했다.
 
+### 15.8 OpenAI 호환 공급자의 도구 호출 (module-14)
+
+| 항목 | 정한 값 | 까닭 |
+|------|---------|------|
+| 도구 정의 | `tools: [{ type:"function", function:{ name, description, parameters } }]`. `parameters`는 Claude에 주는 스키마 그대로. `strict`, `tool_choice`는 보내지 않는다 | 서버마다 받는 선택 옵션이 다르다(§14.5) |
+| 받는 호출 | `delta.tool_calls` 조각을 `index`로 모은다. `arguments`는 글 조각을 잇고, 객체로 오면(일부 서버) 그대로 쓴다. 같은 `index`에 다른 `id`가 오면 새 호출로 본다(Ollama는 통째로 보내며 `index`가 모두 0이기도 하다). `id`가 없으면 `call_N`. 못 읽는 인자는 입력 없음으로 넘겨 도구가 오류 결과를 준다 | |
+| 끝 판정 | 호출이 하나라도 있으면 `finish_reason`이 `stop`이어도 도구 차례(`ToolUse`)로 본다. `length`, `content_filter`는 그대로 | Ollama는 도구를 불러도 `stop`을 주기도 한다 |
+| 이력(Raw) | 도구를 부른 답의 Raw는 Claude와 같은 꼴의 블록 `[{type:"text"}, {type:"tool_use", id, name, input}]`. 보낼 때 `assistant`의 `tool_calls`(arguments는 JSON 글)와 결과마다 `role:"tool"` 메시지로 바꾼다. 오류 결과는 글 앞에 "오류: "를 붙인다 | 저장 형식을 하나로. Claude가 부른 차례도 OpenAI 호환으로 이어 보낼 수 있다 |
+| 공급자를 바꿨을 때 | Claude는 다른 공급자가 도구를 부른 차례와 그 결과를 빼고 글로 된 답만으로 잇는다(블록을 다시 보낼 수 없다). OpenAI 호환은 Raw의 `tool_use`만 읽으므로 Claude의 차례도 보낸다 | |
+| 도구를 못 쓰는 모델 | 서버 오류 글에 "does not support tools"가 있으면 `ToolsUnsupported`. 도구를 아직 하나도 돌리지 않았으면 도구와 작업 폴더 안내를 빼고 같은 질문을 다시 묻는다. 안내(정보, 빨간 오류 아님): "이 모델은 도구 호출을 지원하지 않아 … 대화로만 답했습니다. … qwen2.5, qwen3, llama3.1 등". 그 모델(공급자·엔드포인트·모델)은 Notepad++를 다시 켤 때까지 도구 없이 묻는다 | FR-23. 오류로 끝내지 않는다 |
+| 로컬 모델의 허용 기준 | 따로 막지 않는다. 도구를 받는 모델이면 Claude와 같은 도구(읽기, 변경안)를 쓴다. 변경안은 승인 뒤에만 쓰므로 작은 모델의 잘못된 제안도 화면에서 거를 수 있다 | |
+| 알아 둘 점 | Ollama는 문맥 길이(`num_ctx`)를 넘는 앞부분을 조용히 버린다. 도구 설명과 시스템 문구만으로도 수천 토큰이라 기본값이 작으면 도구를 잘 못 쓴다. README에 문맥 길이를 늘리라고 적는다. 요청에 `options`를 보내지 않는다(서버마다 다르다) | |
+
+- 시험: 단위(도구 정의와 이력 바꾸기, 도구 없이 보낼 때 빼기, Claude가 다른 공급자의 도구 차례를 빼기, 조각 모으기·통째로 온 호출·객체 인자·못 읽는 인자·`stop`이어도 도구 차례, "does not support tools" 분류, 컨트롤러의 도구 없이 다시 묻기와 기억). 가짜 서버(`scripts/fake-openai-server.py`): 도구를 받으면 `list_files`를 조각으로 부르고 결과를 받아 답한다. `fake-notools`는 400. 둘 다 Notepad++ 안에서 끝까지 통과(2026-12-11). **실제 Ollama로는 아직 확인하지 않았다**(사용자가 마지막에 직접 확인한다).
+
 ---
 
 ## Version History
@@ -1516,3 +1531,4 @@ ToolResult     { ToolUseId, Content, IsError }               ChatTurn.ToolResult
 | 0.18 | 2026-12-11 | 작업 폴더의 문서 수도 "AI가 읽을 확장자" 설정으로 센다 | tawool83 |
 | 0.19 | 2026-12-11 | §15.6 변경안(module-12): `propose_changes`, 찾아 바꾸기, 해시 확인, 인코딩·줄바꿈 유지, 백업, 열린 파일 처리, 비교 탭, `<changes>` 보고 | tawool83 |
 | 0.20 | 2026-12-11 | §15.7(module-13): 변경안 단위 되돌리기, 백업 보관(30일·200개), 새 파일(`new_files`), 도구 상한의 [계속], 자주 쓰는 작업 단추 | tawool83 |
+| 0.21 | 2026-12-11 | §15.8(module-14): OpenAI 호환의 function calling, 조각 모으기, 이력 꼴 통일, 도구를 못 쓰는 모델은 도구 없이 다시 묻기, Ollama 문맥 길이 주의 | tawool83 |

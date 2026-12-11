@@ -15,6 +15,9 @@ namespace AIMarkdownPlusPlus.Core.Providers
         Timeout,
         Server,
         Protocol,
+
+        /// <summary>모델이 도구 호출을 받지 않는다(Ollama: "... does not support tools"). 도구 없이 다시 물을 수 있다.</summary>
+        ToolsUnsupported,
     }
 
     /// <summary>
