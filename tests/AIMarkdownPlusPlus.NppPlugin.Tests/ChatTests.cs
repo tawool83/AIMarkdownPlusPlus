@@ -1112,7 +1112,11 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         public void The_tools_read_the_extensions_from_the_settings()
         {
             _setup.SupportsTools = true;
-            _settings.Update(settings => settings.ToolFileExtensions = "sql, txt");
+            _settings.Update(settings =>
+            {
+                settings.ToolFileExtensions = "sql, txt";
+                settings.ToolReadLines = 300;
+            });
             _chat.SetWorkFolder(MakeNotes());
 
             _chat.Send("질문");
@@ -1120,6 +1124,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             ChatRequest request = _provider.Requests.Single();
             Assert.Contains("(sql, txt)", request.System);
             Assert.Contains("sql, txt", request.Tools[0].Description);
+            Assert.Contains("최대 300줄", request.Tools[2].Description);
         }
 
         [Fact]
@@ -1282,10 +1287,13 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             using (var dialog = new SettingsDialog(settings))
             {
                 Assert.Equal("md, markdown, txt, sql", dialog.ToolExtensionsText);
+                Assert.Equal(2000, dialog.ToolReadLinesValue);
                 dialog.ToolExtensionsText = " md, sql, csv ";
+                dialog.ToolReadLinesValue = 5000;
                 dialog.ApplyTo(settings);
             }
             Assert.Equal("md, sql, csv", settings.ToolFileExtensions);
+            Assert.Equal(5000, settings.ToolReadLines);
 
             using (var dialog = new SettingsDialog(settings))
             {

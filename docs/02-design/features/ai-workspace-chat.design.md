@@ -1426,7 +1426,7 @@ ToolResult     { ToolUseId, Content, IsError }               ChatTurn.ToolResult
 |------|------|------|------|
 | `list_files` | `path?`(폴더), `pattern?`(이름에 든 글자 또는 `*.md` 꼴) | 문서 경로 목록과 크기, 수정 날짜 | 500개, 2초 |
 | `search_text` | `query`, `regex?`, `case_sensitive?`, `path?` | `경로:줄: 내용` | 100건, 한 줄 200자, 파일 2MB 초과는 건너뜀, 5초, 정규식 한 번에 0.5초 |
-| `read_file` | `path`, `start_line?`, `end_line?` | 줄 번호가 붙은 내용과 전체 줄 수 | 한 번에 400줄, 6만 자. 넘으면 다음에 읽을 줄을 알려 준다 |
+| `read_file` | `path`, `start_line?`, `end_line?` | 줄 번호가 붙은 내용과 전체 줄 수 | 한 번에 설정 `ToolReadLines`줄(기본 2,000, 50~10,000), 15만 자. 넘으면 다음에 읽을 줄을 알려 준다 |
 
 - 인코딩: BOM이 있으면 그것, 없으면 UTF-8로 읽어 보고 깨지면 시스템 코드 페이지(ANSI). Notepad++와 같은 판단이다.
 - 에디터에 열려 있는 파일의 저장 안 한 수정은 보지 않는다(디스크의 내용). module-12의 쓰기 쪽에서 다룬다.
@@ -1471,3 +1471,4 @@ ToolResult     { ToolUseId, Content, IsError }               ChatTurn.ToolResult
 | 0.14 | 2026-12-11 | module-10: C 단계 마무리(남은 수동 확인, E로 넘길 것), §1.1의 C 깊이를 "상세"로 | tawool83 |
 | 0.15 | 2026-12-11 | §15 E 단계 상세 설계 추가: 정한 값(문서만, 25번/30만 자), 공급자 계약의 도구, 읽기 도구 셋, 도구 루프, Claude 먼저(module-14는 마지막) | tawool83 |
 | 0.16 | 2026-12-11 | 도구가 읽을 확장자를 설정으로(`ToolFileExtensions`, 기본에 sql 추가). 도구 설명과 시스템 프롬프트에 목록을 넣는다 | tawool83 |
+| 0.17 | 2026-12-11 | `read_file`이 한 번에 읽는 줄 수를 설정으로(`ToolReadLines`, 기본 400→2,000). 한 번의 글자 상한 6만→15만 자 | tawool83 |

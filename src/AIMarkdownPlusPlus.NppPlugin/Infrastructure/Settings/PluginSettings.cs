@@ -98,6 +98,16 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         public const string DefaultToolFileExtensions = "md, markdown, txt, sql";
 
         /// <summary>
+        /// 채팅의 도구가 파일을 한 번에 읽는 줄 수. 더 남으면 모델이 이어서 읽는다.
+        /// 범위와 기본값은 Core의 WorkspaceTools와 같다(테스트가 맞춰 본다). Design Ref: workspace-chat §15.1
+        /// </summary>
+        public int ToolReadLines { get; set; } = DefaultToolReadLines;
+
+        public const int DefaultToolReadLines = 2000;
+        public const int MinToolReadLines = 50;
+        public const int MaxToolReadLines = 10000;
+
+        /// <summary>
         /// 공급자 이름 → DPAPI로 암호화한 API 키(base64). 평문 키는 어디에도 저장하지 않는다.
         /// 값은 SecretProtector로만 만들고 푼다.
         /// </summary>
@@ -119,6 +129,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             ClaudeModel = (ClaudeModel ?? "").Trim();
             OpenAiBaseUrl = (OpenAiBaseUrl ?? "").Trim();
             OpenAiModel = (OpenAiModel ?? "").Trim();
+            ToolReadLines = ToolReadLines <= 0 ? DefaultToolReadLines : Math.Max(MinToolReadLines, Math.Min(MaxToolReadLines, ToolReadLines));
             ToolFileExtensions = string.IsNullOrWhiteSpace(ToolFileExtensions)
                 ? DefaultToolFileExtensions
                 : ToolFileExtensions.Trim();

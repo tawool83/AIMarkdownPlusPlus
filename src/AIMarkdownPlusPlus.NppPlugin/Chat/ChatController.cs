@@ -479,7 +479,7 @@ namespace AIMarkdownPlusPlus.Chat
 
             // 작업 폴더가 있으면 그 안을 읽는 도구를 준다. Design Ref: workspace-chat §15.4
             WorkspaceTools tools = setup.SupportsTools && _workspace != null && _workspace.Exists()
-                ? new WorkspaceTools(_workspace, ToolFileTypes.Parse(_context.Settings.Current.ToolFileExtensions))
+                ? new WorkspaceTools(_workspace, ToolFileTypes.Parse(_context.Settings.Current.ToolFileExtensions), _context.Settings.Current.ToolReadLines)
                 : null;
             var request = new ChatRequest
             {

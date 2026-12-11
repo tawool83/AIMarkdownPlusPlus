@@ -71,8 +71,13 @@ namespace AIMarkdownPlusPlus.Core.Tasks
         public const int MaxMatchLine = 200;
         public const long MaxSearchFileBytes = 2 * 1024 * 1024;
         public const long MaxReadFileBytes = 10 * 1024 * 1024;
-        public const int MaxReadLines = 400;
-        public const int MaxReadChars = 60000;
+        /// <summary>read_file 한 번에 읽는 줄 수: 기본값과 설정할 수 있는 범위. Design Ref: workspace-chat §15.1</summary>
+        public const int DefaultReadLines = 2000;
+        public const int MinReadLines = 50;
+        public const int MaxReadLinesLimit = 10000;
+
+        /// <summary>read_file 한 번의 글자 수 상한. 줄이 아주 긴 파일(한 줄 덤프 등)은 줄 수보다 이것에 먼저 닿는다.</summary>
+        public const int MaxReadChars = 150000;
         public const int MaxReferences = 20;
         private const int MaxWalkedFiles = 20000;
 
@@ -83,21 +88,33 @@ namespace AIMarkdownPlusPlus.Core.Tasks
 
         private readonly WorkspacePath _workspace;
         private readonly ToolFileTypes _types;
+        private readonly int _readLines;
 
         /// <param name="types">읽을 확장자. null이면 ToolFileTypes.DefaultTypes.</param>
-        public WorkspaceTools(WorkspacePath workspace, ToolFileTypes types = null)
+        /// <param name="readLines">read_file 한 번에 읽는 줄 수. MinReadLines~MaxReadLinesLimit로 맞춘다.</param>
+        public WorkspaceTools(WorkspacePath workspace, ToolFileTypes types = null, int readLines = DefaultReadLines)
         {
             _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _types = types ?? ToolFileTypes.DefaultTypes;
-            Definitions = BuildDefinitions(_types);
+            _readLines = ClampReadLines(readLines);
+            Definitions = BuildDefinitions(_types, _readLines);
         }
+
+        /// <summary>범위 밖의 값을 맞춘다. 0 이하는 기본값.</summary>
+        public static int ClampReadLines(int lines)
+        {
+            if (lines <= 0) return DefaultReadLines;
+            return Math.Max(MinReadLines, Math.Min(MaxReadLinesLimit, lines));
+        }
+
+        public int ReadLines => _readLines;
 
         /// <summary>모델에게 알려 줄 도구 정의. strict에 맞게 additionalProperties: false로 쓴다. 설명에 읽을 확장자가 들어간다.</summary>
         public IReadOnlyList<ToolDefinition> Definitions { get; }
 
         public ToolFileTypes Types => _types;
 
-        private static IReadOnlyList<ToolDefinition> BuildDefinitions(ToolFileTypes types) => new[]
+        private static IReadOnlyList<ToolDefinition> BuildDefinitions(ToolFileTypes types, int readLines) => new[]
         {
             new ToolDefinition(
                 ListFiles,
@@ -124,14 +141,14 @@ namespace AIMarkdownPlusPlus.Core.Tasks
                     "query")),
             new ToolDefinition(
                 ReadFile,
-                "파일(" + types.Describe + ") 하나를 줄 번호와 함께 읽는다. 한 번에 최대 " + MaxReadLines + "줄. " +
+                "파일(" + types.Describe + ") 하나를 줄 번호와 함께 읽는다. 한 번에 최대 " + readLines + "줄. " +
                 "더 남았으면 결과 끝에 다음에 읽을 start_line을 알려 준다.",
                 Schema(
                     new JObject
                     {
                         ["path"] = Prop("string", "작업 폴더 기준 상대 경로"),
                         ["start_line"] = Prop("integer", "읽기 시작할 줄(1부터). 기본 1"),
-                        ["end_line"] = Prop("integer", "마지막 줄(포함). 기본 start_line + " + (MaxReadLines - 1)),
+                        ["end_line"] = Prop("integer", "마지막 줄(포함). 기본 start_line + " + (readLines - 1)),
                     },
                     "path")),
         };
@@ -313,8 +330,8 @@ namespace AIMarkdownPlusPlus.Core.Tasks
             {
                 return Error(ReadFile, relative + "는 " + total + "줄입니다. start_line을 " + total + " 이하로 주세요.");
             }
-            int end = (int?)input["end_line"] ?? start + MaxReadLines - 1;
-            end = Math.Min(Math.Min(end, total), start + MaxReadLines - 1);
+            int end = (int?)input["end_line"] ?? start + _readLines - 1;
+            end = Math.Min(Math.Min(end, total), start + _readLines - 1);
             if (end < start) end = Math.Min(total, start);
 
             var body = new StringBuilder();

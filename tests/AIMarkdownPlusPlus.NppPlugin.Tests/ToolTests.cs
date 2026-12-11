@@ -141,19 +141,49 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         [Fact]
         public void Reading_numbers_the_lines_and_says_where_to_continue()
         {
-            Write("long.md", string.Join("\n", Enumerable.Range(1, 1000).Select(i => "line " + i)));
+            Write("long.md", string.Join("\n", Enumerable.Range(1, 3000).Select(i => "line " + i)));
 
             ToolOutcome first = Run("read_file", new { path = "long.md" });
-            Assert.StartsWith("long.md (전체 1000줄) 1~400줄", first.Content);
+            Assert.StartsWith("long.md (전체 3000줄) 1~2000줄", first.Content);   // 기본 2000줄
             Assert.Contains("    1| line 1\n", first.Content);
-            Assert.Contains("start_line=401", first.Content);
+            Assert.Contains("start_line=2001", first.Content);
             Assert.Equal("long.md:1", first.References.Single().Label);
 
-            ToolOutcome middle = Run("read_file", new { path = "long.md", start_line = 990, end_line = 2000 });
-            Assert.StartsWith("long.md (전체 1000줄) 990~1000줄", middle.Content);
+            ToolOutcome middle = Run("read_file", new { path = "long.md", start_line = 2990, end_line = 9000 });
+            Assert.StartsWith("long.md (전체 3000줄) 2990~3000줄", middle.Content);
             Assert.DoesNotContain("start_line=", middle.Content);
 
             Assert.True(Run("read_file", new { path = "long.md", start_line = 5000 }).IsError);
+        }
+
+        [Fact]
+        public void The_lines_per_read_follow_the_setting_within_limits()
+        {
+            Write("long.md", string.Join("\n", Enumerable.Range(1, 300).Select(i => "line " + i)));
+            WorkspacePath workspace;
+            string reason;
+            Assert.True(WorkspacePath.TryCreate(_root, out workspace, out reason));
+
+            var tools = new WorkspaceTools(workspace, null, 100);
+            Assert.StartsWith("long.md (전체 300줄) 1~100줄", tools.Run("read_file", JObject.FromObject(new { path = "long.md" }), CancellationToken.None).Content);
+            Assert.Contains("최대 100줄", tools.Definitions[2].Description);
+
+            Assert.Equal(WorkspaceTools.MinReadLines, new WorkspaceTools(workspace, null, 1).ReadLines);
+            Assert.Equal(WorkspaceTools.MaxReadLinesLimit, new WorkspaceTools(workspace, null, 1000000).ReadLines);
+            Assert.Equal(WorkspaceTools.DefaultReadLines, new WorkspaceTools(workspace, null, 0).ReadLines);
+        }
+
+        [Fact]
+        public void Very_long_lines_stop_a_read_at_the_character_limit()
+        {
+            string wide = new string('x', 1000);
+            Write("wide.sql", string.Join("\n", Enumerable.Range(1, 500).Select(i => wide)));
+
+            ToolOutcome outcome = Run("read_file", new { path = "wide.sql" });
+
+            Assert.False(outcome.IsError);
+            Assert.True(outcome.Content.Length <= WorkspaceTools.MaxReadChars + 5000);
+            Assert.Contains("start_line=", outcome.Content);   // 남은 줄은 이어서 읽는다
         }
 
         [Fact]
@@ -262,9 +292,18 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Equal(ToolFileTypes.Default, AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings.DefaultToolFileExtensions);
             Assert.Equal(ToolFileTypes.Default, new AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings().ToolFileExtensions);
 
-            var blank = new AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings { ToolFileExtensions = "  " };
+            var blank = new AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings { ToolFileExtensions = "  ", ToolReadLines = 0 };
             blank.Normalize();
             Assert.Equal(ToolFileTypes.Default, blank.ToolFileExtensions);
+            Assert.Equal(WorkspaceTools.DefaultReadLines, blank.ToolReadLines);
+
+            Assert.Equal(WorkspaceTools.DefaultReadLines, AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings.DefaultToolReadLines);
+            Assert.Equal(WorkspaceTools.MinReadLines, AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings.MinToolReadLines);
+            Assert.Equal(WorkspaceTools.MaxReadLinesLimit, AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings.MaxToolReadLines);
+
+            var huge = new AIMarkdownPlusPlus.Infrastructure.Settings.PluginSettings { ToolReadLines = 999999 };
+            huge.Normalize();
+            Assert.Equal(WorkspaceTools.MaxReadLinesLimit, huge.ToolReadLines);
         }
     }
 

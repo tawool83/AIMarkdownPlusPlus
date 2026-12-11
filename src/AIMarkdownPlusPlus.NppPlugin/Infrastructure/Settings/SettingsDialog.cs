@@ -53,6 +53,14 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         private readonly TextBox _openAiBaseUrl = new TextBox { Width = 260 };
         private readonly ComboBox _openAiModel = NewEditableList();
         private readonly TextBox _toolExtensions = new TextBox { Width = 260 };
+        private readonly NumericUpDown _toolReadLines = new NumericUpDown
+        {
+            Minimum = PluginSettings.MinToolReadLines,
+            Maximum = PluginSettings.MaxToolReadLines,
+            Increment = 100,
+            ThousandsSeparator = true,
+            Width = 90,
+        };
 
         // 저장된 키는 보여주지 않는다. 새로 입력한 값이 있을 때만 바꾼다. Design Ref: workspace-chat §14.6
         private readonly KeyField _claudeKey = new KeyField(PluginSettings.ClaudeProviderName);
@@ -233,6 +241,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             settings.ToolFileExtensions = string.IsNullOrWhiteSpace(_toolExtensions.Text)
                 ? PluginSettings.DefaultToolFileExtensions
                 : _toolExtensions.Text.Trim();
+            settings.ToolReadLines = (int)_toolReadLines.Value;
             _claudeKey.ApplyTo(settings);
             _openAiKey.ApplyTo(settings);
         }
@@ -268,6 +277,13 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         internal IReadOnlyList<string> ModelChoices => CurrentModelBox.Items.Cast<string>().ToArray();
 
         internal string ModelText => CurrentModelBox.Text;
+
+        /// <summary>테스트용: 한 번에 읽을 줄 수.</summary>
+        internal decimal ToolReadLinesValue
+        {
+            get { return _toolReadLines.Value; }
+            set { _toolReadLines.Value = value; }
+        }
 
         /// <summary>테스트용: AI가 읽을 확장자 입력란.</summary>
         internal string ToolExtensionsText
@@ -417,6 +433,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             _openAiBaseUrl.Text = string.IsNullOrEmpty(settings.OpenAiBaseUrl) ? PluginSettings.DefaultOpenAiBaseUrl : settings.OpenAiBaseUrl;
             _openAiModel.Text = settings.OpenAiModel ?? "";
             _toolExtensions.Text = string.IsNullOrWhiteSpace(settings.ToolFileExtensions) ? PluginSettings.DefaultToolFileExtensions : settings.ToolFileExtensions;
+            int readLines = settings.ToolReadLines <= 0 ? PluginSettings.DefaultToolReadLines : settings.ToolReadLines;
+            _toolReadLines.Value = Math.Max(_toolReadLines.Minimum, Math.Min(_toolReadLines.Maximum, readLines));
             _claudeKey.Load(settings);
             _openAiKey.Load(settings);
 
@@ -497,6 +515,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
 
             AddRow(grid, "AI가 읽을 확장자", _toolExtensions);
             AddRow(grid, null, NewHint("작업 폴더에서 AI가 찾아보고 읽을 파일입니다. 쉼표로 구분합니다.\r\n비우면 기본값(" + PluginSettings.DefaultToolFileExtensions + ")을 씁니다."));
+            AddRow(grid, "한 번에 읽을 줄 수", _toolReadLines);
+            AddRow(grid, null, NewHint("기본 " + PluginSettings.DefaultToolReadLines.ToString("N0") + "줄. 더 긴 파일은 AI가 이어서 읽습니다. 크게 하면 한 번에 보내는 내용이 늘어 요금도 늘어납니다."));
 
             AddRow(grid, null, NewHint(
                 "키는 이 PC의 Windows 계정으로 암호화해 저장하고 다시 보여주지 않습니다. 다른 PC에서는 다시 입력해야 합니다.\r\n" +
