@@ -40,10 +40,20 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         private readonly CheckBox _openHtml = NewCheckBox("HTML을 내보낸 뒤 열기");
 
         private readonly CheckBox _aiEnabled = NewCheckBox("AI 기능 사용");
+        private readonly TextBox _workFolder = new TextBox { Width = 290 };
+        private readonly Button _browseWorkFolder = new Button { Text = "찾아보기...", AutoSize = true };
+        private readonly Func<string, string> _validateWorkFolder;
+        private readonly TabControl _tabs;
+        private TabPage _aiPage;
 
-        public SettingsDialog(PluginSettings current)
+        /// <param name="validateWorkFolder">
+        /// 작업 폴더 경로를 검사한다. 쓸 수 없으면 이유를, 괜찮으면 null을 돌려준다.
+        /// 경로 규칙은 Core에 있고 이 창은 Core를 모르므로 밖에서 받는다.
+        /// </param>
+        public SettingsDialog(PluginSettings current, Func<string, string> validateWorkFolder = null)
         {
             if (current == null) throw new ArgumentNullException(nameof(current));
+            _validateWorkFolder = validateWorkFolder;
 
             Text = PluginInfo.Name + " 설정";
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -65,9 +75,13 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             }
 
             var tabs = new TabControl { Size = new Size(530, 410), Margin = new Padding(0, 0, 0, 8) };
+            _tabs = tabs;
             tabs.TabPages.Add(BuildGeneralPage());
             tabs.TabPages.Add(BuildExportPage());
             tabs.TabPages.Add(BuildAiPage());
+
+            _aiEnabled.CheckedChanged += (sender, e) => SyncAiControls();
+            _browseWorkFolder.Click += (sender, e) => BrowseWorkFolder();
 
             var ok = new Button { Text = "확인", DialogResult = DialogResult.OK, Size = new Size(84, 26) };
             var cancel = new Button { Text = "취소", DialogResult = DialogResult.Cancel, Size = new Size(84, 26) };
@@ -118,6 +132,50 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             settings.OpenHtmlAfterExport = _openHtml.Checked;
 
             settings.AiEnabled = _aiEnabled.Checked;
+            settings.WorkFolder = _workFolder.Text.Trim();
+        }
+
+        /// <summary>확인을 눌렀을 때 작업 폴더가 쓸 수 없는 경로면 창을 닫지 않고 이유를 보여준다.</summary>
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (DialogResult == DialogResult.OK)
+            {
+                string problem = WorkFolderProblem();
+                if (problem != null)
+                {
+                    e.Cancel = true;
+                    _tabs.SelectedTab = _aiPage;
+                    MessageBox.Show(this, problem, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    _workFolder.Focus();
+                }
+            }
+
+            base.OnFormClosing(e);
+        }
+
+        /// <summary>작업 폴더 입력값의 문제. 없으면 null. 빈 값은 "지정 안 함"이라 문제가 아니다.</summary>
+        internal string WorkFolderProblem()
+        {
+            string folder = _workFolder.Text.Trim();
+            if (folder.Length == 0 || _validateWorkFolder == null) return null;
+
+            return _validateWorkFolder(folder);
+        }
+
+        private void SyncAiControls()
+        {
+            _workFolder.Enabled = _aiEnabled.Checked;
+            _browseWorkFolder.Enabled = _aiEnabled.Checked;
+        }
+
+        private void BrowseWorkFolder()
+        {
+            using (var dialog = new FolderBrowserDialog())
+            {
+                dialog.Description = "AI 채팅이 다룰 작업 폴더를 고르세요.";
+                dialog.SelectedPath = _workFolder.Text.Trim();
+                if (dialog.ShowDialog(this) == DialogResult.OK) _workFolder.Text = dialog.SelectedPath;
+            }
         }
 
         private void Fill(PluginSettings settings)
@@ -143,6 +201,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             _openHtml.Checked = settings.OpenHtmlAfterExport;
 
             _aiEnabled.Checked = settings.AiEnabled;
+            _workFolder.Text = settings.WorkFolder ?? "";
+            SyncAiControls();
         }
 
         // ── 화면 구성 ────────────────────────────────────────────────────────
@@ -186,12 +246,21 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
 
         private TabPage BuildAiPage()
         {
+            var folder = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0), WrapContents = false };
+            _workFolder.Margin = new Padding(0, 2, 6, 0);
+            _browseWorkFolder.Margin = new Padding(0);
+            folder.Controls.Add(_workFolder);
+            folder.Controls.Add(_browseWorkFolder);
+
             TableLayoutPanel grid = NewGrid();
             AddRow(grid, null, _aiEnabled);
+            AddRow(grid, null, NewHint("켜면 채팅 패널과 작업 폴더 메뉴가 생깁니다."));
+            AddRow(grid, "작업 폴더", folder);
             AddRow(grid, null, NewHint(
-                "켜면 패널에 채팅 탭이, 메뉴에 \"채팅 열기\"가 나타납니다.\r\n" +
-                "채팅 기능과 공급자 설정은 다음 단계에서 추가됩니다."));
-            return NewPage("AI", grid);
+                "AI 채팅이 다루는 폴더입니다. Notepad++의 \"폴더를 작업 영역으로\" 창에도 열립니다.\r\n" +
+                "비워 두면 지정하지 않은 것입니다. 공급자 설정은 다음 단계에서 추가됩니다."));
+            _aiPage = NewPage("AI", grid);
+            return _aiPage;
         }
 
         private static TabPage NewPage(string title, Control content)

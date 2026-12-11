@@ -19,7 +19,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
             IDialogService dialogs,
             IUiDispatcher ui,
             IPanel panel = null,
-            IModuleMenu menu = null)
+            IModuleMenu menu = null,
+            IFolderPanel folderPanel = null)
         {
             Host = host ?? throw new ArgumentNullException(nameof(host));
             Editor = editor ?? throw new ArgumentNullException(nameof(editor));
@@ -31,6 +32,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
             Ui = ui ?? throw new ArgumentNullException(nameof(ui));
             Panel = panel ?? NullPanel.Instance;
             Menu = menu ?? NullModuleMenu.Instance;
+            FolderPanel = folderPanel ?? NullFolderPanel.Instance;
         }
 
         public INppHost Host { get; }
@@ -55,5 +57,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
 
         /// <summary>이 모듈의 메뉴 명령.</summary>
         public IModuleMenu Menu { get; }
+
+        /// <summary>Notepad++의 "폴더를 작업 영역으로" 창.</summary>
+        public IFolderPanel FolderPanel { get; }
     }
 }

@@ -59,6 +59,23 @@ namespace AIMarkdownPlusPlus.Infrastructure.Hosting
 
         public static void Error(string message, Exception exception = null) => Write("ERROR", message, exception);
 
+        /// <summary>
+        /// 예외를 글로 바꾼다. ToString은 스택 추적을 만들면서 각 메서드의 매개변수 형식을 읽는데,
+        /// 의존 DLL이 빠진 상황에서는 그 형식을 읽다가 다시 예외가 난다. 그때는 종류와 메시지만 남긴다.
+        /// (기록하다 죽으면 시작 실패를 안내하는 경로 전체가 끊긴다.)
+        /// </summary>
+        private static string Describe(Exception exception)
+        {
+            try
+            {
+                return exception.ToString();
+            }
+            catch (Exception)
+            {
+                return exception.GetType().FullName + ": " + exception.Message + " (stack trace unavailable)";
+            }
+        }
+
         private static void Write(string level, string message, Exception exception)
         {
             var line = new StringBuilder();
@@ -66,7 +83,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Hosting
             line.Append(' ').Append(level).Append(' ').Append(message);
             if (exception != null)
             {
-                line.Append(" | ").Append(exception.ToString().Replace("\r\n", " \\n ").Replace("\n", " \\n "));
+                line.Append(" | ").Append(Describe(exception).Replace("\r\n", " \\n ").Replace("\n", " \\n "));
             }
 
             lock (Gate)

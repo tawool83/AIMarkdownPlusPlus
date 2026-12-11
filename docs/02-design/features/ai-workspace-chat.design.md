@@ -151,6 +151,7 @@ Notepad++
 src/AIMarkdownPlusPlus.Core/
 └─ Workspace/
     ├─ WorkspacePath.cs               [신규] 작업 폴더 경로. 정규화, 폴더 안인지 검사
+    ├─ NativeFiles.cs                 [신규] 폴더 읽기(FindFirstFile). 링크와 OneDrive 항목을 구분한다
     ├─ WorkspaceScanner.cs            [신규] 파일 세기 (제외 규칙, 상한)
     └─ WorkspaceSummary.cs            [신규] 세기 결과
 
@@ -293,9 +294,11 @@ public sealed class WorkspacePath
 
 public sealed class WorkspaceSummary
 {
+    public bool Exists { get; }             // 폴더가 있는가. 없으면 나머지는 0
     public int FileCount { get; }           // 제외 규칙을 통과한 전체 파일 수
     public int DocumentCount { get; }       // 그중 md, markdown, txt
     public bool Truncated { get; }          // 상한에 걸려 세다 말았다
+    public int SkippedFolders { get; }      // 읽을 수 없어 건너뛴 폴더 수 (로그용)
 }
 ```
 
@@ -304,7 +307,8 @@ public sealed class WorkspaceSummary
 - 비교는 `Path.GetFullPath`로 정규화한 뒤, 루트에 구분자를 붙인 접두어로 대소문자 구분 없이 한다. `C:\notes`가 `C:\notes2`를 포함한다고 판단하지 않게 한다.
 - 드라이브 루트(`C:\`)와 사용자 프로필 폴더 자체는 작업 폴더로 받지 않는다. 실수로 너무 큰 범위를 지정하는 것을 막는다.
 - UNC 경로는 작업 폴더로 받지 않는다(응답 없는 공유에서 UI가 멈추는 문제. 1단계의 이미지 규칙과 같은 이유).
-- 재분석 지점(심볼릭 링크, 정션)은 세지도 따라가지도 않는다. `TryResolve`는 경로의 중간 폴더가 재분석 지점이면 거부한다.
+- **링크**(심볼릭 링크, 정션)는 세지도 따라가지도 않는다. `TryResolve`는 경로의 중간 폴더나 대상이 링크이면 거부한다.
+- 재분석 지점 전체를 막지는 않는다(module-3에서 바꿈). OneDrive 폴더의 파일과 폴더도 재분석 지점이라, 특성만 보고 막으면 OneDrive 안의 작업 폴더는 비어 보인다. 그래서 `NativeFiles`가 `FindFirstFile`로 재분석 지점의 종류를 읽어 심볼릭 링크와 정션만 가려낸다. 종류를 읽지 못하면 링크로 본다.
 
 **세기 규칙** (`WorkspaceScanner`)
 
@@ -367,7 +371,7 @@ A, B 단계에서는 `settings.json` 외에 새로 쓰는 것이 없다. `chats\
 |------|---------|------|
 | `chat.pickWorkspace` | `{}` | "작업 폴더 지정" 버튼. 메뉴 명령과 같은 동작 |
 | `chat.revealWorkspace` | `{}` | "폴더 창에서 보기" 버튼. `IFolderPanel.Open`을 다시 부른다 |
-| `chat.rendered` | `{ state }` | `chat.workspace`를 화면에 반영했다. 스모크 테스트의 통과 기준 |
+| `chat.rendered` | `{ state, scanning, documentCount }` | `chat.workspace`를 화면에 반영했다. 스모크 테스트의 통과 기준. `scanning`이 `true`인 보고는 건너뛰고 세기가 끝난 보고를 기다린다 |
 
 C 단계에서 `chat.send`, `chat.delta` 등을 추가한다(§12.1).
 
@@ -408,7 +412,9 @@ C 단계에서 `chat.send`, `chat.delta` 등을 추가한다(§12.1).
 5. `chat.workspace`를 보낸다. 채팅 패널이 닫혀 있으면 보내지 않고, 열릴 때(`OnWebReady`) 현재 상태를 보낸다.
 
 - "현재 문서의 폴더를 작업 폴더로": 1번을 건너뛴다. 현재 문서가 저장되지 않은 새 문서면 안내하고 끝낸다.
-- 설정 창에서 경로를 바꾼 경우: `OnSettingsChanged`에서 `WorkFolder`가 달라졌으면 2~5번을 한다(3번의 확인은 설정 창 안에서 한다).
+- 설정 창에서 경로를 바꾼 경우: `OnSettingsChanged`에서 `WorkFolder`가 달라졌으면 2, 4, 5번을 한다. **3번의 확인은 하지 않는다**(module-3에서 바꿈). 설정 창은 확인을 누를 때 경로 규칙만 검사하고, 큰 폴더는 채팅 패널에 "20,000개 이상"으로 보여준다. 설정 창 안에서 최대 2초를 세며 멈추는 것보다 낫다고 봤다.
+- 같은 폴더를 다시 고르면 저장하지 않고 폴더 창만 다시 보여준 뒤 수를 새로 센다.
+- 채팅 패널을 다시 열 때마다(`OnPanelVisibilityChanged(true)`) 폴더가 있는지 확인하고 수를 새로 센다.
 - **플러그인 시작 시**: `IFolderPanel.Open`을 부르지 않는다. 지난번의 폴더 창 상태는 Notepad++가 스스로 복원한다(검증 항목. §13). 채팅 패널이 열릴 때 폴더가 있는지만 확인해 `ok` 또는 `missing`을 보낸다.
 - **폴더가 사라진 경우** (`missing`): 설정은 지우지 않는다. 채팅 패널이 "폴더를 찾을 수 없습니다"와 "다시 지정" 버튼을 보여준다.
 
@@ -431,9 +437,20 @@ public interface IFolderPanel
 | 2 | `notepad++.exe -openFoldersAsWorkspace "<폴더>"`를 실행한다 (`NPPM_GETNPPFULLFILEPATH`로 경로를 얻는다) | 공식 명령줄 인자다. 8.5.7에서 명령이 전달되는 것까지 확인했다 | Notepad++가 여러 개 떠 있으면 다른 창으로 갈 수 있다. 자동 테스트에서는 쓰지 않는다 |
 | 3 | 열지 않고 안내만 한다 ("보기 > 폴더를 작업 영역으로"에서 직접 추가) | 항상 된다 | FR-06을 채우지 못한다. SC-02가 "부분 충족"이 된다 |
 
-- 실험 결과와 고른 방법을 이 절에 기록한다(문서 개정).
-- 1번을 쓰게 되면: 환경 설정이 "파일을 모두 연다"로 돼 있을 때는 2번으로 내려간다. 설정을 읽지 못하면 1번을 쓰지 않는다. 파일 수백 개가 열리는 사고가 안내 한 줄보다 훨씬 나쁘다.
-- 2번을 쓰게 되면: 같은 실행 파일의 Notepad++ 프로세스가 둘 이상이면 실행하지 않고 3번으로 내려간다.
+**실험 결과 (2026-12-11, 포터블 Notepad++ 8.5.7, `-multiInst`)**
+
+- **1번이 된다.** 메인 창에 `WM_DROPFILES`를 `PostMessage`로 보내면 "Folder as Workspace" 창이 열리고 폴더가 추가된다. 파일은 열리지 않는다. Notepad++가 끄면서 `config.xml`의 `<FileBrowser>`에 그 폴더를 저장하는 것도 확인했다.
+- 환경 설정은 읽을 수 있다. `config.xml`의 `isFolderDroppedOpenFiles`다. `config.xml`은 플러그인 설정 폴더의 세 단계 위에 있다(설치판 `%APPDATA%\Notepad++`, 포터블은 실행 파일 폴더).
+- 그 설정을 `yes`로 바꾸고 실행하면 메시지를 보내지 않고 `chat.notice`로 직접 여는 방법을 안내한다. 파일이 열리지 않는 것을 화면으로 확인했다.
+
+**고른 방법: 1번. 쓸 수 없으면 3번(안내). 2번은 구현하지 않았다.**
+
+- 1번은 `isFolderDroppedOpenFiles`가 `no`로 읽힐 때만 쓴다. `yes`이거나, 항목이 없거나, 파일을 읽지 못하면 3번이다. 파일 수백 개가 열리는 사고가 안내 한 줄보다 훨씬 나쁘다.
+- 2번(명령줄)을 뺀 이유: 다른 Notepad++ 창으로 갈 수 있고(이 문서의 §1.4 실험에서 실제로 그랬다), 2번이 필요한 경우는 사용자가 위 환경 설정을 켠 드문 경우뿐이다. 그 경우는 안내로 충분하다고 봤다.
+- 놓은 자리의 좌표는 지금 쓰는 편집 뷰의 가운데로 준다. Notepad++는 이 좌표로 뷰를 골라 포커스를 옮기므로, 다른 값을 주면 뷰를 둘로 나눠 쓸 때 포커스가 넘어간다.
+- **남은 위험**: Notepad++는 `config.xml`을 끌 때 쓴다. 사용자가 이번 실행 중에 그 환경 설정을 켰다면 파일에는 아직 `no`로 남아 있어 메시지가 나가고 파일이 열릴 수 있다. Notepad++가 한꺼번에 여는 파일이 많으면(200개 이상) 먼저 묻는 것으로 알고 있으나 확인하지 않았다.
+- **확인하지 못한 것**: 재시작 뒤에 폴더 창이 다시 보이는지. `-multiInst`로 띄운 Notepad++는 패널 배치를 저장하지도 되돌리지도 않아서 이 방법으로는 볼 수 없었다(폴더 목록이 `config.xml`에 저장되는 것까지만 봤다). 사용 중인 Notepad++에서 직접 확인해야 한다.
+- `Open`의 반환값은 "요청을 보냈다"는 뜻이다. 폴더 창이 실제로 떴는지는 플러그인이 알 수 없다.
 - 폴더 창에 다른 폴더가 이미 있으면 **추가**한다. 이전 작업 폴더는 폴더 창에 남는다(플러그인이 지울 방법이 없다). 채팅 패널의 안내에 "이전 폴더는 폴더 창에서 직접 제거"를 한 번 보여준다.
 - `Open`은 UI 스레드에서 부르고, 프로세스 실행은 기다리지 않는다.
 
@@ -565,7 +582,9 @@ public sealed class ModuleContext
 - 체크 표시는 모듈이 `Menu.SetChecked`로 정한다. 메뉴가 만들어지기 전(`Initialize`)에 정한 값은 `PluginRoot`가 기억했다가 명령을 등록할 때와 `NPPN_READY`에 적용한다.
 - 패널 여닫기는 `PluginRoot`와 `PanelHost`가 처리한다. 모듈은 `OnPanelVisibilityChanged`로 결과만 받는다.
 - `Execute`가 `async` 작업을 시작하면(내보내기) 모듈이 스스로 예외를 잡아 안내한다. 1단계의 `RunExport`가 `ViewerModule` 안으로 옮겨진다.
-- 추가되는 추상화: `INppHost.OpenFile(path)`(C 단계의 근거 파일 열기에도 쓴다. B 단계에서는 쓰는 곳이 없으므로 **C 단계에서 추가**한다), `IDialogService.ShowFolderPicker(initialDirectory)`, `IDialogService.Confirm(message)`.
+- 추가되는 추상화: `INppHost.OpenFile(path)`(C 단계의 근거 파일 열기에도 쓴다. B 단계에서는 쓰는 곳이 없으므로 **C 단계에서 추가**한다), `IDialogService.ShowFolderPicker(description, initialDirectory)`, `IDialogService.Confirm(message)`.
+- 설정 창(`Infrastructure/Settings`)은 `Core`를 참조할 수 없으므로(§9.2), 작업 폴더 검사는 `Func<string, string>`(쓸 수 없는 이유 또는 null)으로 받는다. `PluginRoot`가 `WorkspacePath.TryCreate`를 감싸서 넘긴다.
+- `WorkspaceController`는 파일 세기를 돌릴 곳(`Action<Action>`)과 세는 함수를 생성자에서 받을 수 있다. 테스트는 그 자리에서 바로 실행하는 것을 주어 기다리지 않는다.
 
 ### 5.4 Page UI Checklist
 
@@ -627,7 +646,8 @@ public sealed class ModuleContext
 - [ ] `chat.html`의 CSP는 `index.html`과 같다. `connect-src`를 열지 않는다. AI 호출은 C 단계에서도 호스트(C#)가 하고 웹은 하지 않는다
 - [ ] 작업 폴더의 경로 검사는 `WorkspacePath` 한 곳에서만 한다. 문자열 비교를 다른 곳에 따로 만들지 않는다(`ArchitectureTests`로 `Chat`에서 `Path.GetFullPath`를 직접 부르는 것을 막을 수 있는지 module-3에서 검토한다)
 - [ ] 드라이브 루트, 사용자 프로필 폴더, UNC 경로는 작업 폴더가 될 수 없다
-- [ ] 재분석 지점을 따라가지 않는다
+- [ ] 링크(심볼릭 링크, 정션)를 따라가지 않는다. OneDrive의 재분석 지점은 링크가 아니므로 센다 (§3.4)
+- [ ] `Chat` 폴더의 코드는 `Path.GetFullPath`와 `System.IO`를 직접 쓰지 않는다 (`ArchitectureTests`)
 - [ ] 웹에서 오는 `chat.*` 메시지는 경로를 싣지 않는다(A, B 단계). 폴더는 호스트의 선택 창으로만 정한다
 - [ ] 채팅 패널에서 원격 이미지 차단이 미리보기와 같이 적용된다
 
@@ -687,6 +707,7 @@ public sealed class ModuleContext
 
 - `SmokeProbe`는 스모크 모드에서 `AiEnabled`가 켜져 있으면 미리보기 확인 뒤에 채팅 패널을 열고 `chat.rendered`를 15초까지 기다린다.
 - 환경 변수 `AIMDPP_SMOKE_HOLD=1`을 함께 주면 확인을 마친 뒤 Notepad++를 닫지 않는다. 화면을 직접 보거나 캡처할 때 쓴다.
+- 환경 변수 `AIMDPP_SMOKE_COMMAND=chat.useCurrentFolder`처럼 "모듈.명령"을 주면 채팅 패널 확인 뒤에 그 명령을 한 번 실행한다. 폴더 창 연동을 화면으로 볼 때 쓴다. `scripts/smoke-test.ps1`은 이 변수를 주지 않는다.
 - 스모크 테스트는 **`IFolderPanel.Open`을 부르지 않는다**(설정으로 주어진 작업 폴더는 시작 시 열지 않는 규칙 그대로다). 폴더 창 연동은 수동으로 확인한다.
 - 포터블 Notepad++는 항상 `-multiInst`로 띄운다. 사용 중인 Notepad++로 명령이 넘어가지 않게 한다.
 
@@ -705,7 +726,7 @@ public sealed class ModuleContext
 
 ### 8.5 테스트 자료
 
-- `tests/samples/workspace/` (신규): md 3, txt 1, png 2, `.git/config`, 하위 폴더 1. 단위 테스트는 임시 폴더에 복사해서 쓴다(숨김 특성과 정션은 테스트가 만든다).
+- 따로 만들지 않았다(module-3에서 바꿈). `.git`이라는 이름의 폴더는 저장소에 넣을 수 없고 숨김 특성과 정션도 저장되지 않으므로, 단위 테스트가 임시 폴더에 전부 만든다. 스모크 #4는 `tests/samples`를 작업 폴더로 쓴다.
 
 ---
 
@@ -787,6 +808,19 @@ public sealed class ModuleContext
 - Markdig를 빼고 AI를 켠 실행에서 Notepad++가 살아 있고 메뉴가 등록된다.
 - module-1의 임시 코드는 모두 걷어냈다. `ChatModule`의 `chat.pickWorkspace`, `chat.revealWorkspace` 처리는 "준비 중" 안내만 한다(module-3에서 구현).
 - 확인하지 못한 것: §4.5의 키 입력 표, §8.4의 시나리오(재시작 뒤 패널 복원, AI를 끈 뒤의 복원 호출), 패널 폭 200px에서의 모양.
+
+#### module-3 결과 (2026-12-11)
+
+- 단위 테스트 254개 통과(module-2의 159 + 신규 95). §8.2의 7~16, 18, 20, 22~24를 포함한다.
+- 스모크: 기본, 작업 폴더 있음(`state=ok`, 문서 6개), 없는 폴더(`state=missing`), 미지정(`state=none`) 통과.
+- 폴더 창 연동: §4.5의 실험 결과대로다. 화면 캡처로 확인했다.
+- 테스트가 잡은 결함 둘을 고쳤다.
+  - `FindFirstFile` 구조체의 필드 정렬이 틀려 파일 세기가 작업 폴더 밖(상위 폴더)으로 나갔다.
+  - 의존 DLL이 빠졌을 때 시작 실패를 기록하다가 다시 예외가 나 메뉴가 등록되지 않았다(스택 추적을 만들며 빠진 DLL의 형식을 읽는다). `Logger`가 그때는 예외의 종류와 메시지만 남긴다. Core, Markdig, Newtonsoft.Json을 하나씩 뺀 실행에서 Notepad++가 살아 있고 메뉴가 등록된다.
+- 모듈의 `Initialize`가 던진 예외는 삼키지 않고 시작 실패로 본다(§4.5 "한 모듈이 실패하면 전체를 실패로 본다"에 맞췄다).
+- 채팅 패널이 낮을 때(아래쪽에 붙은 기본 높이 200px) 입력창 아래가 잘리던 것을 고쳤다. 높이 280px 이하에서는 입력창과 버튼을 한 줄에 놓는다.
+- 설계와 다르게 한 것: 명령줄 방식(2번)을 뺐다, 설정 창에서는 큰 폴더를 묻지 않는다, 재분석 지점 중 링크만 막는다, `tests/samples/workspace`를 만들지 않았다. 이유는 각 절에 적었다.
+- 확인하지 못한 것: 재시작 뒤 폴더 창과 패널의 복원(§8.4의 1, 5), 폴더 선택 창과 설정 창의 "찾아보기"를 실제로 눌러 보는 것, §4.5의 키 입력 표, 패널 폭 200px에서의 모양, OneDrive 폴더에서의 세기(규칙은 구현했으나 OneDrive 폴더로 돌려 보지 않았다).
 
 #### Recommended Session Plan
 
@@ -877,9 +911,11 @@ Core/Tasks/
 
 | 항목 | 상태 | 정하는 때 |
 |------|------|-----------|
-| 폴더 창 연동 방법 (§4.5의 후보 1~3) | 미검증 | module-3의 첫 작업 |
+| 폴더 창 연동 방법 (§4.5의 후보 1~3) | 확인: 1번(`WM_DROPFILES`)이 된다. 1번을 쓰고, 쓸 수 없으면 안내한다 | 완료 |
 | 실행 중인 Notepad++에 넘긴 `ws-test` 폴더가 폴더 창에 떴는지 | 사용자 확인 대기 (2026-12-11 실험) | 답을 받는 대로 §1.4에 기록 |
-| Notepad++가 폴더 창의 폴더를 재시작 뒤에 복원하는지 (폴더 창을 닫은 채 끈 경우 포함) | 미검증 | module-3 |
+| Notepad++가 폴더 창의 폴더를 재시작 뒤에 복원하는지 (폴더 창을 닫은 채 끈 경우 포함) | 폴더 목록이 `config.xml`에 저장되는 것까지 확인. 창이 다시 보이는지는 `-multiInst` 환경에서 볼 수 없었다 | 사용자 확인 |
+| 이번 실행 중에 "폴더 안의 파일을 모두 연다" 설정을 켠 경우 (§4.5의 남은 위험) | 대책 없음. `config.xml`이 끌 때만 저장되기 때문이다 | 문제가 보고되면 |
+| OneDrive 폴더를 작업 폴더로 썼을 때의 세기 | 규칙만 구현. 실제 OneDrive 폴더로 확인하지 않았다 | 사용자 확인 |
 | 패널 안 키 입력 (§4.5) | 입력창은 준비됐다. 실제 키 입력은 사용자 확인 대기 | 사용자 확인 뒤 |
 | 브라우저 프로세스가 죽은 뒤의 복구 | 확인할 필요가 없게 구현했다(환경을 버리고 새로 만든다. §4.5). 실제로 프로세스를 죽여 보는 시험은 하지 않았다 | module-2에서 두 패널로 확인 |
 | 두 패널을 같은 쪽에 도킹했을 때 Notepad++의 기본 배치 | 확인: 탭으로 겹친다. 채팅의 기본 위치를 아래쪽으로 정했다 (§5.1) | 완료 |
@@ -896,3 +932,4 @@ Core/Tasks/
 | 0.1 | 2026-12-11 | 초안. 설계안 B(모듈이 패널을 소유). A, B 단계 상세, C~E 개요 | tawool83 |
 | 0.2 | 2026-12-11 | module-1 구현 반영: 폼은 PluginRoot가 소유, 환경 무효화, 체크 표시의 적용 시점, module-1 결과 | tawool83 |
 | 0.3 | 2026-12-11 | module-2 구현 반영: 채팅 패널의 기본 위치(아래쪽), 로더 경로 설정을 한 번으로, 스모크의 채팅 확인과 hold 변수, module-2 결과 | tawool83 |
+| 0.4 | 2026-12-11 | module-3 구현 반영: 폴더 창 연동 실험 결과와 고른 방법(1번, 2번은 제외), 링크만 막는 규칙(OneDrive), 설정 창의 검사 방식, 스모크 명령 변수, module-3 결과 | tawool83 |

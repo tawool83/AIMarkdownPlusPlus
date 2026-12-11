@@ -52,6 +52,26 @@ namespace AIMarkdownPlusPlus.Infrastructure.NppAdapters
             }
         }
 
+        public string ShowFolderPicker(string description, string initialDirectory)
+        {
+            using (var dialog = new FolderBrowserDialog())
+            {
+                dialog.Description = description ?? "";
+                dialog.ShowNewFolderButton = true;
+                if (!string.IsNullOrEmpty(initialDirectory)) dialog.SelectedPath = initialDirectory;
+
+                return dialog.ShowDialog(_owner) == DialogResult.OK ? dialog.SelectedPath : null;
+            }
+        }
+
+        public bool Confirm(string message)
+        {
+            DialogResult result = MessageBox.Show(
+                _owner, message, PluginInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2);
+            return result == DialogResult.Yes;
+        }
+
         public void ShowInfo(string message)
         {
             MessageBox.Show(_owner, message, PluginInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);

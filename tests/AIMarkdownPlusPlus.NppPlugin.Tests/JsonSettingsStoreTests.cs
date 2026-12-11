@@ -109,6 +109,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             var store = new JsonSettingsStore(_directory);
             Assert.True(store.Current.AiEnabled);
             Assert.Equal("h1{}", store.Current.CustomCss);
+            Assert.Equal("", store.Current.WorkFolder);
 
             store.Update(settings => settings.SyncScroll = false);
 
@@ -116,6 +117,17 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.DoesNotContain("ActiveTab", saved);
             Assert.Equal(PluginSettings.CurrentSchemaVersion, new JsonSettingsStore(_directory).Current.SchemaVersion);
             Assert.True(new JsonSettingsStore(_directory).Current.AiEnabled);
+        }
+
+        [Fact]
+        public void The_work_folder_is_trimmed_but_not_checked_when_read()
+        {
+            // 폴더가 잠시 없을 수 있다(연결이 끊긴 드라이브). 쓸 수 있는지는 쓸 때 본다. Design Ref: workspace-chat §3.3
+            File.WriteAllText(SettingsPath, "{ \"WorkFolder\": \"  Z:\\\\gone\\\\notes  \" }");
+            Assert.Equal(@"Z:\gone\notes", new JsonSettingsStore(_directory).Current.WorkFolder);
+
+            File.WriteAllText(SettingsPath, "{ \"WorkFolder\": null }");
+            Assert.Equal("", new JsonSettingsStore(_directory).Current.WorkFolder);
         }
 
         [Fact]

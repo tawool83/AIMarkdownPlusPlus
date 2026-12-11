@@ -64,7 +64,11 @@ function renderWorkspace(payload) {
 
 on('chat.workspace', (payload) => {
   renderWorkspace(payload);
-  post('chat.rendered', { state: workspace.dataset.state });
+  post('chat.rendered', {
+    state: workspace.dataset.state,
+    scanning: payload.scanning === true,
+    documentCount: typeof payload.documentCount === 'number' ? payload.documentCount : null,
+  });
 });
 
 on('chat.notice', (payload) => {

@@ -83,6 +83,20 @@ namespace AIMarkdownPlusPlus.Tests
         }
 
         [Fact]
+        public void Chat_leaves_path_checks_to_WorkspacePath()
+        {
+            // 작업 폴더 안인지 판단하는 곳은 Core의 WorkspacePath 하나다. Design Ref: workspace-chat §7
+            // Chat이 경로를 직접 정규화하거나 접두어를 비교하기 시작하면 규칙이 둘로 갈라진다.
+            string root = Path.Combine(PluginSourceRoot(), "Chat");
+            foreach (string file in Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories))
+            {
+                string source = File.ReadAllText(file);
+                Assert.False(source.Contains("Path.GetFullPath"), Path.GetFileName(file) + "가 Path.GetFullPath를 직접 부릅니다.");
+                Assert.False(source.Contains("using System.IO;"), Path.GetFileName(file) + "가 System.IO를 직접 씁니다.");
+            }
+        }
+
+        [Fact]
         public void Infrastructure_does_not_reference_feature_modules_or_Core()
         {
             AssertNoUsing("Infrastructure",

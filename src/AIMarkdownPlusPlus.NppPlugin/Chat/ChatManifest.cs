@@ -11,12 +11,17 @@ namespace AIMarkdownPlusPlus.Chat
     public static class ChatManifest
     {
         public const string Toggle = "toggle";
+        public const string PickWorkspace = "pickWorkspace";
+        public const string UseCurrentFolder = "useCurrentFolder";
 
         public static readonly ModuleManifest Value = new ModuleManifest(
             "chat",
             true,
             // 미리보기와 같은 쪽에 붙이면 Notepad++가 둘을 탭으로 겹친다. 처음에는 아래에 붙여 둘 다 보이게 한다.
             new PanelSpec("AI 채팅", "chat.html", Toggle, false, PanelSide.Bottom),
-            new MenuCommandSpec(Toggle, "채팅 열기/닫기", 110, true));
+            new MenuCommandSpec(Toggle, "채팅 열기/닫기", 110, true),
+            // 작업 폴더 명령도 같은 묶음(100번대)에 둔다. AI를 꺼서 숨겨도 구분선이 겹치지 않는다.
+            new MenuCommandSpec(PickWorkspace, "작업 폴더 지정...", 120),
+            new MenuCommandSpec(UseCurrentFolder, "현재 문서의 폴더를 작업 폴더로", 130));
     }
 }

@@ -28,6 +28,9 @@ namespace AIMarkdownPlusPlus
         /// <summary>이 환경 변수가 1이면 확인을 마친 뒤 Notepad++를 닫지 않는다. 화면을 직접 볼 때 쓴다.</summary>
         private const string HoldVariable = "AIMDPP_SMOKE_HOLD";
 
+        /// <summary>채팅 패널 확인 뒤에 실행할 명령. "chat.useCurrentFolder"처럼 쓴다.</summary>
+        private const string CommandVariable = "AIMDPP_SMOKE_COMMAND";
+
         // 맨 위에 걸친 블록의 줄 번호와 그 다음 블록의 줄 번호를 구한다. 페이지의 모듈 변수에 기대지 않는다.
         private const string Script = @"(function () {
   var scroller = document.getElementById('viewer');
@@ -60,7 +63,7 @@ namespace AIMarkdownPlusPlus
         private readonly ViewerModule _viewer;
         private readonly ISettingsStore _settings;
         private readonly string _outputDirectory;
-        private readonly Action _openChat;
+        private readonly Action<string, string> _runCommand;
         private IUiTimer _timer;
         private string _renderProblem;
         private string _viewerProblem;
@@ -68,9 +71,9 @@ namespace AIMarkdownPlusPlus
 
         public SmokeProbe(
             IUiDispatcher ui, IEditorGateway editor, IWebPage page, ViewerModule viewer,
-            ISettingsStore settings, string outputDirectory, Action openChat)
+            ISettingsStore settings, string outputDirectory, Action<string, string> runCommand)
         {
-            _openChat = openChat;
+            _runCommand = runCommand;
             _ui = ui;
             _editor = editor;
             _page = page;
@@ -156,7 +159,7 @@ namespace AIMarkdownPlusPlus
                     _waitingForChat = false;
                     Finish("the chat panel did not render");
                 });
-                _openChat();
+                _runCommand("chat", "toggle");
             }
             catch (Exception ex)
             {
@@ -205,9 +208,27 @@ namespace AIMarkdownPlusPlus
         {
             if (!_waitingForChat) return;
 
+            // 파일을 세는 중이면 끝난 뒤의 보고를 기다린다.
+            if ((bool?)payload["scanning"] == true) return;
+
             _waitingForChat = false;
             _timer.Stop();
+            RunExtraCommand();
             Finish(null);
+        }
+
+        /// <summary>
+        /// 환경 변수로 받은 명령("모듈.명령")을 한 번 실행한다. 사람이 화면을 보며 확인할 때만 쓴다
+        /// (예: chat.useCurrentFolder로 폴더 창 연동을 본다). 자동 스모크 테스트는 이 변수를 주지 않는다.
+        /// </summary>
+        private void RunExtraCommand()
+        {
+            string command = Environment.GetEnvironmentVariable(CommandVariable);
+            int dot = string.IsNullOrEmpty(command) ? -1 : command.IndexOf('.');
+            if (dot <= 0) return;
+
+            Logger.Info("Smoke command: " + command);
+            _runCommand(command.Substring(0, dot), command.Substring(dot + 1));
         }
 
         /// <summary>

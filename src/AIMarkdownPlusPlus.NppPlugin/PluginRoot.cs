@@ -144,6 +144,7 @@ namespace AIMarkdownPlusPlus
             var editor = new EditorGateway();
             var clipboard = new ClipboardService();
             var dialogs = new DialogService();
+            var folderPanel = new NppFolderPanel(_configDirectory);
 
             foreach (ModuleSlot slot in _slots)
             {
@@ -160,20 +161,20 @@ namespace AIMarkdownPlusPlus
 
                 var context = new ModuleContext(
                     _host, editor, panel.Router, panel.Page, _settings, clipboard, dialogs, _ui,
-                    panel, new SlotMenu(this, slot));
+                    panel, new SlotMenu(this, slot), folderPanel);
 
-                IFeatureModule module = slot.Module;
-                SafeCall.Run(module.Name + ".Initialize", () => module.Initialize(context));
+                // 예외를 여기서 삼키지 않는다. 한 모듈이라도 초기화하지 못하면(예: Core DLL이 없다) 시작 실패로 본다.
+                // 삼키면 반쯤 만들어진 모듈이 메뉴에 남아 누를 때마다 오류가 난다. Design Ref: workspace-chat §4.5
+                slot.Module.Initialize(context);
             }
 
             if (IsSmokeTest)
             {
                 // 스모크 프로브만은 모듈을 직접 안다 (Design Ref: workspace-chat §9.2의 예외).
                 var chat = (ChatModule)_slots[1].Module;
-                ModuleSlot chatSlot = _slots[1];
                 _smokeProbe = new SmokeProbe(
                     _ui, editor, _slots[0].Panel.Page, viewer, _settings, _configDirectory,
-                    () => RunModuleCommand(chatSlot, chatSlot.Manifest.Panel.ToggleCommandKey));
+                    (module, key) => RunModuleCommand(_slots.First(slot => slot.Manifest.Name == module), key));
                 viewer.Rendered += _smokeProbe.OnViewerRendered;
                 chat.Rendered += _smokeProbe.OnChatRendered;
             }
@@ -622,11 +623,23 @@ namespace AIMarkdownPlusPlus
 
         private void ShowSettings()
         {
-            using (var dialog = new SettingsDialog(_settings.Current))
+            using (var dialog = new SettingsDialog(_settings.Current, WorkFolderProblem))
             {
                 if (dialog.ShowDialog(new NppWindow()) != DialogResult.OK) return;
                 _settings.Update(dialog.ApplyTo);
             }
+        }
+
+        /// <summary>
+        /// 설정 창이 쓰는 작업 폴더 검사. 경로 규칙은 Core에 있다.
+        /// Core의 형식을 쓰므로 따로 떼어 둔다 (Core DLL이 없을 때 설정 창 전체가 죽지 않게).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static string WorkFolderProblem(string folder)
+        {
+            Core.Workspace.WorkspacePath workspace;
+            string reason;
+            return Core.Workspace.WorkspacePath.TryCreate(folder, out workspace, out reason) ? null : reason;
         }
 
         private void ShowAbout()

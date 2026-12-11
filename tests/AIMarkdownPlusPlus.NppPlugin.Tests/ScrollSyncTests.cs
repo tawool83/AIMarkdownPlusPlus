@@ -138,6 +138,8 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         private sealed class FakeDialogs : IDialogService
         {
             public string ShowSaveFile(string defaultFileName, string initialDirectory, string filter) { return null; }
+            public string ShowFolderPicker(string description, string initialDirectory) { return null; }
+            public bool Confirm(string message) { return false; }
             public void ShowInfo(string message) { }
             public void ShowError(string message) { }
         }

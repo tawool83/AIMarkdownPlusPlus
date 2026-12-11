@@ -1,6 +1,11 @@
 /* 채팅 패널(chat.html). Design Ref: workspace-chat §5.1
    좁은 패널(폭 200px)에서도 겹치지 않게 줄바꿈을 허용한다. */
 
+/* 페이지 전체는 스크롤하지 않는다. 넘치면 가운데 대화 영역만 스크롤한다. (이 파일은 chat.html만 읽는다) */
+body {
+  overflow: hidden;
+}
+
 .workspace {
   flex: 0 0 auto;
   padding: 8px 12px;
@@ -164,4 +169,41 @@
 .composer button:disabled {
   color: var(--muted);
   cursor: default;
+}
+
+/* 낮은 패널(처음 붙는 아래쪽 자리는 높이가 200px쯤이다): 입력창과 버튼을 한 줄에 놓고 안내 글은 버튼의 툴팁으로만 둔다.
+   머리 영역과 입력창이 항상 보이고, 가운데 대화 영역이 남는 높이를 쓴다. */
+@media (max-height: 280px) {
+  .workspace {
+    padding: 6px 12px;
+  }
+
+  .messages {
+    min-height: 0;
+    padding: 4px 12px;
+  }
+
+  .composer {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+  }
+
+  .composer textarea {
+    flex: 1 1 auto;
+    width: auto;
+    height: 32px;
+    min-height: 32px;
+    max-height: 32px;
+    resize: none;
+  }
+
+  .composer-row {
+    flex: 0 0 auto;
+    margin-top: 0;
+  }
+
+  .hint {
+    display: none;
+  }
 }

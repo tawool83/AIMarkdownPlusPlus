@@ -37,7 +37,7 @@ namespace AIMarkdownPlusPlus.Tests
         public void Commands_are_ordered_and_groups_are_separated()
         {
             Assert.Equal(
-                "viewer.toggle | chat.toggle | --- | viewer.syncScroll | --- | " +
+                "viewer.toggle | chat.toggle | chat.pickWorkspace | chat.useCurrentFolder | --- | viewer.syncScroll | --- | " +
                 "viewer.exportHtml | viewer.exportPdf | viewer.copyHtml | --- | root.settings | root.about",
                 Describe(BuildReal()));
         }

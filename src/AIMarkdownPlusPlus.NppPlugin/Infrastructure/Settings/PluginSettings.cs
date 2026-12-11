@@ -63,8 +63,14 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         public bool OpenHtmlAfterExport { get; set; }
 
         // AI
-        /// <summary>Plan FR-12: 기본값은 꺼짐. 끄면 채팅 탭과 메뉴가 숨겨져 순수 뷰어로 동작한다.</summary>
+        /// <summary>기본값은 꺼짐. 끄면 채팅 패널과 작업 폴더 메뉴가 없어져 순수 뷰어로 동작한다.</summary>
         public bool AiEnabled { get; set; }
+
+        /// <summary>
+        /// 작업 폴더의 절대 경로. 비어 있으면 지정하지 않은 것이다. Design Ref: workspace-chat §3.3
+        /// 쓸 수 있는 경로인지는 여기서 검사하지 않는다(폴더가 잠시 없을 수 있다).
+        /// </summary>
+        public string WorkFolder { get; set; } = "";
 
         // 진단
         public bool DevToolsEnabled { get; set; }
@@ -74,8 +80,9 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         {
             if (FileExtensions == null) FileExtensions = "";
             if (CustomCss == null) CustomCss = "";
+            WorkFolder = (WorkFolder ?? "").Trim();
 
-            // 2: ActiveTab이 없어졌다 (채팅이 별도 패널이 됐다). 이전 파일의 값은 읽을 때 버려진다.
+            // 2: ActiveTab이 없어지고(채팅이 별도 패널이 됐다) WorkFolder가 생겼다. 이전 파일의 ActiveTab은 읽을 때 버려진다.
             SchemaVersion = CurrentSchemaVersion;
             if (!Enum.IsDefined(typeof(ThemeMode), Theme)) Theme = ThemeMode.FollowNpp;
             if (!Enum.IsDefined(typeof(PdfOrientation), PdfOrientation)) PdfOrientation = PdfOrientation.Portrait;
