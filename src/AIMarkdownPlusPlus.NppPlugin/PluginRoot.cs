@@ -443,6 +443,24 @@ namespace AIMarkdownPlusPlus
 
         // ── 메뉴 명령 ────────────────────────────────────────────────────────
 
+        /// <summary>
+        /// 사용자가 메뉴에서 고른 명령이다. 실패하면 로그만 남기지 않고 알려 준다. Design Ref: workspace-chat §6.1
+        /// </summary>
+        private static void ExecuteUserCommand(ModuleSlot slot, string key)
+        {
+            try
+            {
+                slot.Module.Execute(key);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Command failed: " + slot.Manifest.Name + "." + key, ex);
+                MessageBox.Show(new NppWindow(),
+                    "명령을 실행하지 못했습니다.\r\n자세한 내용은 설정 폴더의 로그(plugin.log)를 확인해 주세요.",
+                    PluginInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
         private void RunModuleCommand(ModuleSlot slot, string key)
         {
             SafeCall.Run("Command." + slot.Manifest.Name + "." + key, () =>
@@ -468,7 +486,7 @@ namespace AIMarkdownPlusPlus
                 }
 
                 if (isToggle) TogglePanel(slot);
-                else slot.Module.Execute(key);
+                else ExecuteUserCommand(slot, key);
             });
         }
 

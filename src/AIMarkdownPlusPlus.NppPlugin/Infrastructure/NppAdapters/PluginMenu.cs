@@ -7,7 +7,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.NppAdapters
 {
     /// <summary>
     /// 플러그인 메뉴(플러그인 > AIMarkdownPlusPlus)의 항목을 숨기거나 다시 보여준다.
-    /// Design Ref: §4.3 탭과 AI 토글 — AI를 끄면 "채팅 열기"를 메뉴에서 뺀다. 실패하면 비활성화로 대신한다.
+    /// Design Ref: workspace-chat §3.2 — AI를 끄면 AI 모듈의 명령을 메뉴에서 뺀다. 실패하면 비활성화로 대신한다.
     ///
     /// Notepad++가 메뉴를 만든 뒤(NPPN_READY 이후)에 UI 스레드에서 쓴다.
     /// </summary>

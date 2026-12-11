@@ -698,6 +698,7 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         [Fact]
         public void A_folder_set_in_the_settings_dialog_is_opened_and_shown()
         {
+            _settings.Update(settings => settings.AiEnabled = true);
             WorkspaceController controller = NewController();
 
             _settings.Update(settings => settings.WorkFolder = _folder);
@@ -705,6 +706,76 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             Assert.Equal(_folder, controller.Current.Root);
             Assert.Equal(new[] { _folder }, _folderPanel.Opened);
             Assert.Equal(2, (int)_web.Last("chat.workspace")["documentCount"]);
+        }
+
+        [Theory]
+        [InlineData(@"{0}\")]
+        [InlineData(@"{0}\.")]
+        [InlineData("{0}/")]
+        public void A_folder_written_differently_in_settings_is_still_the_same_folder(string format)
+        {
+            // 설정 창은 적은 글자 그대로 저장한다. 끝에 '\'가 붙어도 같은 폴더로 알아봐야 한다.
+            _settings.Update(settings => settings.AiEnabled = true);
+            WorkspaceController controller = NewController();
+
+            _settings.Update(settings => settings.WorkFolder = string.Format(format, _folder));
+            _settings.Update(settings => settings.SyncScroll = !settings.SyncScroll);
+            _settings.Update(settings => settings.SyncScroll = !settings.SyncScroll);
+
+            Assert.Equal(_folder, controller.Current.Root);
+            Assert.Equal(new[] { _folder }, _folderPanel.Opened);
+            Assert.Equal(0, _web.Count("chat.notice"));
+        }
+
+        [Fact]
+        public void A_folder_set_in_settings_while_ai_is_off_does_not_open_the_folder_panel()
+        {
+            WorkspaceController controller = NewController();
+
+            _settings.Update(settings => settings.WorkFolder = _folder);
+
+            Assert.Equal(_folder, controller.Current.Root);
+            Assert.Empty(_folderPanel.Opened);
+        }
+
+        [Fact]
+        public void Opening_the_chat_panel_while_a_choice_is_being_counted_does_not_drop_the_choice()
+        {
+            var held = new List<Action>();
+            var context = new ModuleContext(
+                _host, new FakeEditor(), _web, new FakePage(), _settings, new FakeClipboard(), _dialogs, new FakeUi(),
+                null, null, _folderPanel);
+            var controller = new WorkspaceController(context, held.Add);
+
+            _dialogs.FolderToPick = _folder;
+            controller.Pick();
+            controller.Refresh();   // 세는 동안 채팅 패널이 열렸다.
+
+            Assert.Single(held);
+            held[0]();
+
+            Assert.Equal(_folder, _settings.Current.WorkFolder);
+            Assert.Equal(new[] { _folder }, _folderPanel.Opened);
+            Assert.Equal("ok", (string)_web.Last("chat.workspace")["state"]);
+        }
+
+        [Fact]
+        public void A_notice_that_could_not_be_shown_is_shown_when_the_chat_panel_opens()
+        {
+            _dialogs.FolderToPick = _folder;
+            _folderPanel.Result = false;
+            _web.IsReady = false;
+            WorkspaceController controller = NewController();
+
+            controller.Pick();
+            Assert.Empty(_web.Posts);
+
+            _web.IsReady = true;
+            controller.Refresh();
+            controller.Refresh();
+
+            Assert.Equal(1, _web.Count("chat.notice"));
+            Assert.Contains("폴더를 작업 영역으로", (string)_web.Last("chat.notice")["text"]);
         }
 
         [Fact]

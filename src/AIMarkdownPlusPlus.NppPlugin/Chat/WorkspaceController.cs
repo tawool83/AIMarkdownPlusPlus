@@ -13,7 +13,8 @@ namespace AIMarkdownPlusPlus.Chat
     /// 작업 폴더의 상태와 지정 흐름. Design Ref: workspace-chat §4.5 작업 폴더 지정
     ///
     /// 지정 순서: 경로 검사 → 파일 세기 → (너무 크면 확인) → 설정 저장 → 폴더 창 열기 → 채팅 패널에 알림.
-    /// 경로 검사는 Core의 WorkspacePath에 맡긴다. 여기서 경로 문자열을 직접 비교하지 않는다.
+    /// 경로 검사는 Core의 WorkspacePath에 맡긴다. 폴더가 같은지는 WorkspacePath가 다듬은 Root끼리만 비교한다
+    /// (사용자가 적은 글자 그대로를 비교하면 끝의 '\' 하나로도 다른 폴더가 된다).
     /// 모든 멤버는 UI 스레드에서 부른다. 파일 세기만 다른 스레드에서 돌고 결과는 UI 스레드로 돌아온다.
     /// </summary>
     public sealed class WorkspaceController
@@ -31,6 +32,12 @@ namespace AIMarkdownPlusPlus.Chat
         private bool _scanning;
         private CancellationTokenSource _scanCancellation;
         private int _scanId;
+
+        // 지정하려고 세는 중인 폴더. 아직 저장하지 않았다. 이 동안 Refresh가 세기를 취소하면 지정이 사라진다.
+        private WorkspacePath _pendingChoice;
+
+        // 채팅 패널이 닫혀 있어 보내지 못한 안내. 패널이 준비되면 보낸다.
+        private string _pendingNotice;
 
         /// <param name="background">파일 세기를 돌릴 곳. 기본값은 스레드 풀이다. 테스트는 바로 실행하는 것을 준다.</param>
         /// <param name="scan">파일 세기. 기본값은 WorkspaceScanner.Scan이다.</param>
@@ -56,7 +63,16 @@ namespace AIMarkdownPlusPlus.Chat
         /// </summary>
         public void Refresh()
         {
+            if (_pendingChoice != null)
+            {
+                // 지정이 진행 중이다. 세기가 끝나면 Commit이 상태를 다시 보낸다.
+                PostState();
+                FlushNotice();
+                return;
+            }
+
             CancelScan();
+            FlushNotice();
 
             if (_workspace == null || !_workspace.Exists())
             {
@@ -112,14 +128,14 @@ namespace AIMarkdownPlusPlus.Chat
         public void OnSettingsChanged(PluginSettings settings)
         {
             string folder = (settings.WorkFolder ?? "").Trim();
-            string current = _workspace != null ? _workspace.Root : _unusablePath ?? "";
-            if (string.Equals(folder, current, StringComparison.OrdinalIgnoreCase)) return;
+            if (IsCurrent(folder)) return;
 
             bool hadWorkspace = _workspace != null;
             Load(folder);
             Logger.Info("Work folder changed in settings: " + (folder.Length == 0 ? "(none)" : folder));
 
-            if (_workspace == null || !_workspace.Exists())
+            // AI가 꺼져 있으면 값만 따라가고 폴더 창은 건드리지 않는다.
+            if (_workspace == null || !settings.AiEnabled || !_workspace.Exists())
             {
                 PostState();
                 return;
@@ -151,9 +167,10 @@ namespace AIMarkdownPlusPlus.Chat
                 return;
             }
 
-            if (_workspace != null && string.Equals(_workspace.Root, workspace.Root, StringComparison.OrdinalIgnoreCase))
+            if (SameRoot(_workspace, workspace))
             {
                 // 같은 폴더를 다시 골랐다. 폴더 창만 다시 보여주고 수를 새로 센다.
+                CancelScan();
                 Reveal();
                 Refresh();
                 return;
@@ -161,7 +178,29 @@ namespace AIMarkdownPlusPlus.Chat
 
             // 저장하기 전에 먼저 센다. 너무 큰 폴더면 물어봐야 한다.
             CancelScan();
-            StartScan(workspace, summary => Commit(workspace, summary));
+            _pendingChoice = workspace;
+            StartScan(workspace, summary =>
+            {
+                _pendingChoice = null;
+                Commit(workspace, summary);
+            });
+        }
+
+        /// <summary>설정에 적힌 값이 지금 쓰는 폴더와 같은가. 적힌 모양이 달라도 같은 폴더면 같다.</summary>
+        private bool IsCurrent(string folder)
+        {
+            if (folder.Length == 0) return _workspace == null && _unusablePath == null;
+
+            WorkspacePath workspace;
+            string reason;
+            if (WorkspacePath.TryCreate(folder, out workspace, out reason)) return SameRoot(_workspace, workspace);
+
+            return _workspace == null && string.Equals(folder, _unusablePath, StringComparison.Ordinal);
+        }
+
+        private static bool SameRoot(WorkspacePath a, WorkspacePath b)
+        {
+            return a != null && b != null && string.Equals(a.Root, b.Root, StringComparison.OrdinalIgnoreCase);
         }
 
         private void Commit(WorkspacePath workspace, WorkspaceSummary summary)
@@ -259,6 +298,7 @@ namespace AIMarkdownPlusPlus.Chat
         {
             _scanId++;
             _scanning = false;
+            _pendingChoice = null;
 
             CancellationTokenSource cancellation = _scanCancellation;
             _scanCancellation = null;
@@ -319,7 +359,24 @@ namespace AIMarkdownPlusPlus.Chat
 
         private void PostNotice(string text)
         {
-            if (_context.Web.IsReady) _context.Web.Post("chat.notice", new { kind = "info", text });
+            if (!_context.Web.IsReady)
+            {
+                // 패널이 닫혀 있다. 버리지 않고 두었다가 패널이 준비되면 보낸다. 가장 최근 것 하나만 둔다.
+                _pendingNotice = text;
+                return;
+            }
+
+            _pendingNotice = null;
+            _context.Web.Post("chat.notice", new { kind = "info", text });
+        }
+
+        private void FlushNotice()
+        {
+            if (_pendingNotice == null || !_context.Web.IsReady) return;
+
+            string text = _pendingNotice;
+            _pendingNotice = null;
+            _context.Web.Post("chat.notice", new { kind = "info", text });
         }
 
         private static string Describe(WorkspaceSummary summary)

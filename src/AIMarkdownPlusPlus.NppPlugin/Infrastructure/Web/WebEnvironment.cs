@@ -49,11 +49,14 @@ namespace AIMarkdownPlusPlus.Infrastructure.Web
 
         /// <summary>
         /// 이 환경의 브라우저 프로세스가 죽었다. 다음 GetAsync가 새 환경을 만든다.
-        /// 다른 패널이 이미 새 환경을 만들었으면 그대로 둔다.
+        /// 다른 패널이 이미 새 환경을 만들었거나 만드는 중이면 그대로 둔다.
         /// </summary>
         public void Invalidate(CoreWebView2Environment failed)
         {
             if (_task == null) return;
+
+            // 죽은 환경은 이미 만들어진 것이므로, 아직 끝나지 않은 작업은 다른 패널이 시작한 새 환경이다.
+            if (!_task.IsCompleted) return;
             if (_task.Status == TaskStatus.RanToCompletion && !ReferenceEquals(_task.Result, failed)) return;
 
             _task = null;

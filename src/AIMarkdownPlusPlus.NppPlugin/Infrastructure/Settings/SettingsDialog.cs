@@ -156,6 +156,9 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         /// <summary>작업 폴더 입력값의 문제. 없으면 null. 빈 값은 "지정 안 함"이라 문제가 아니다.</summary>
         internal string WorkFolderProblem()
         {
+            // AI가 꺼져 있으면 이 칸은 고칠 수 없다. 고칠 수 없는 칸으로 창을 막지 않는다.
+            if (!_aiEnabled.Checked) return null;
+
             string folder = _workFolder.Text.Trim();
             if (folder.Length == 0 || _validateWorkFolder == null) return null;
 

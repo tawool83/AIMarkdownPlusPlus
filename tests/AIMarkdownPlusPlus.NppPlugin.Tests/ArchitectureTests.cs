@@ -109,7 +109,7 @@ namespace AIMarkdownPlusPlus.Tests
         public void Core_does_not_reference_UI_or_host_assemblies()
         {
             Assembly core = typeof(CoreInfo).Assembly;
-            string[] forbidden = { "System.Windows.Forms", "Microsoft.Web.WebView2", "PresentationFramework", "AIMarkdownPlusPlus" };
+            string[] forbidden = { "System.Windows.Forms", "Microsoft.Web.WebView2", "PresentationFramework", "Newtonsoft.Json", "AIMarkdownPlusPlus" };
 
             var violations = core.GetReferencedAssemblies()
                 .Select(a => a.Name)

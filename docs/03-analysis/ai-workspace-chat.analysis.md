@@ -21,6 +21,14 @@
 
 ---
 
+## 0. 최종 상태 (수정 뒤)
+
+Important 5건과 Minor 5건을 고쳤다. 내용과 재확인 결과는 §10에 있다. §1 ~ §9는 수정 전의 기록이다.
+
+남은 것은 Minor 12건(§10.3)과 사람이 직접 눌러 보는 확인이다. 일치율은 다시 재지 않았다(독립 검토를 한 번 더 돌리지 않았다). 첫 분석의 97%에서 감점 항목 여덟 중 넷(설정 창 경로 흐름, 안내 유실, 명령 실패 안내, 프로세스 복구)이 없어졌다.
+
+---
+
 ## 1. 결과 요약
 
 | 축 | 점수 | 근거 |
@@ -169,6 +177,41 @@ Plan §4.2 완료 조건
 5. A-5, A-7, A-8은 E 단계(파일 쓰기) 전에 처리한다. 지금은 읽기와 세기만 하므로 피해가 작다.
 6. 사람이 README의 체크리스트를 확인한다. SC-01, SC-02는 그 뒤에 "충족"이 된다.
 
+## 10. 수정과 재확인
+
+### 10.1 고친 것
+
+| ID | 수정 | 확인 |
+|----|------|------|
+| A-1 | `OnSettingsChanged`가 설정값을 `WorkspacePath.TryCreate`로 다듬은 뒤 `Root`끼리 비교한다. 문자열을 그대로 비교하던 두 곳을 `SameRoot` 하나로 모았다 | 테스트 `A_folder_written_differently_in_settings_is_still_the_same_folder` (끝의 `\`, `\.`, `/`): 설정을 두 번 더 바꿔도 폴더 창은 한 번만 열리고 안내가 없다. 스모크: 끝에 `\`를 붙인 경로로 `state=ok, documents=6` |
+| A-2 | 지정하려고 세는 중인 폴더를 `_pendingChoice`로 기억한다. 그 동안의 `Refresh`는 세기를 취소하지 않고 상태만 보낸다 | 테스트 `Opening_the_chat_panel_while_a_choice_is_being_counted_does_not_drop_the_choice`. 포터블 Notepad++: 메뉴 명령 뒤 `Work folder set` → `Folder panel: drop posted` → `Chat rendered: state=ok`, 설정 파일에 저장됨 |
+| A-3 | 패널이 준비되지 않았으면 안내를 버리지 않고 두었다가 `Refresh`에서 보낸다 (가장 최근 것 하나) | 테스트 `A_notice_that_could_not_be_shown_is_shown_when_the_chat_panel_opens` (한 번만 보낸다) |
+| A-4 | `chat.pickWorkspace` 처리를 `IUiDispatcher.Post`로 미뤄, WebView2 메시지 처리기가 끝난 뒤에 폴더 선택 창을 띄운다 | 빌드와 기존 테스트. **버튼을 실제로 누르는 확인은 여전히 사람이 해야 한다** |
+| B-1 | 메뉴 명령(`Execute`)이 예외를 던지면 로그를 남기고 안내 창을 띄운다. 패널 토글은 그대로다(시작할 때 Notepad++가 부를 수 있다) | 빌드. 실패를 일부러 일으켜 보지는 않았다 |
+| A-6 | `WebEnvironment.Invalidate`가 아직 끝나지 않은 작업(다른 패널이 시작한 새 환경)을 버리지 않는다 | 빌드. 브라우저 프로세스를 죽여 보지는 않았다 |
+| A-9 | AI가 꺼져 있으면 설정 창이 작업 폴더 칸을 검사하지 않는다. AI가 꺼진 채 값이 바뀌면 값만 따라가고 폴더 창을 열지 않는다 | 테스트 `The_work_folder_is_checked_with_the_rule_it_is_given`(AI 꺼짐 경우 추가), `A_folder_set_in_settings_while_ai_is_off_does_not_open_the_folder_panel` |
+| A-10 | 패널이 보일 때 페이지가 아직 준비되지 않았으면 세지 않는다(`OnWebReady`가 센다) | 스모크 로그: 처음 열 때 `scanning=True` 한 번, 결과 한 번 |
+| A-14 | `PluginMenu`의 주석을 지금 구조에 맞게 고쳤다 | - |
+| B-3 | `Core_does_not_reference_UI_or_host_assemblies`의 금지 목록에 `Newtonsoft.Json`을 넣었다 | 테스트 통과 |
+
+수정하다가 내가 만든 잘못 하나: AI가 꺼져 있으면 일찍 돌아가게 했더니, 폴더를 지웠을 때 채팅 패널에 `none`을 보내지 않았다. 기존 테스트 `Clearing_the_folder_in_settings_goes_back_to_none`이 잡았고 고쳤다.
+
+### 10.2 수정 뒤 런타임 확인
+
+| 확인 | 결과 |
+|------|------|
+| `dotnet build -c Release` | 경고 0, 오류 0 |
+| 단위 테스트 | 260/260 (254 + 6) |
+| 스모크: 기본, `AiEnabled`, 작업 폴더 있음, 끝에 `\`가 붙은 작업 폴더, 없는 폴더 | 5/5 통과 |
+| 포터블 Notepad++에서 "현재 문서의 폴더를 작업 폴더로" | 저장, 폴더 창 전송, 패널 표시까지 확인 |
+
+스모크 검사기는 추가 명령(`AIMDPP_SMOKE_COMMAND`)을 실행한 직후 끝나므로, 명령의 결과(세기가 끝난 뒤의 저장)는 `-Expect`로 볼 수 없다. 창을 닫지 않는 방식(`AIMDPP_SMOKE_HOLD`)으로 따로 확인했다.
+
+### 10.3 남은 것
+
+- Minor: A-5(매핑된 네트워크 드라이브), A-7(링크 판정), A-8(예약 장치 이름)은 E 단계 전에 처리한다. A-11, A-12, A-13, B-2, B-4 ~ B-8은 그대로다.
+- 사람의 확인: README의 "채팅 패널과 작업 폴더" 목록. 특히 채팅 패널의 [작업 폴더 지정] 버튼(A-4), 입력창의 한글 입력, 재시작 뒤 패널과 폴더 창의 복원.
+
 ---
 
 ## Version History
@@ -176,3 +219,4 @@ Plan §4.2 완료 조건
 | Version | Date | Changes | Author |
 |---------|------|---------|--------|
 | 0.1 | 2026-12-11 | 첫 분석 | tawool83 |
+| 0.2 | 2026-12-11 | Important 5건, Minor 5건 수정과 재확인 (§0, §10) | tawool83 |

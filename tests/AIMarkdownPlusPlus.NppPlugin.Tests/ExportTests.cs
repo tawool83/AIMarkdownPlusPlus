@@ -450,15 +450,20 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
                 return folder.StartsWith("C:") ? null : "쓸 수 없는 경로";
             };
 
-            using (var dialog = new SettingsDialog(new PluginSettings { WorkFolder = "  notes " }, rule))
+            using (var dialog = new SettingsDialog(new PluginSettings { AiEnabled = true, WorkFolder = "  notes " }, rule))
             {
                 Assert.Equal("쓸 수 없는 경로", dialog.WorkFolderProblem());
             }
-            using (var dialog = new SettingsDialog(new PluginSettings { WorkFolder = @"C:\work\notes" }, rule))
+            using (var dialog = new SettingsDialog(new PluginSettings { AiEnabled = true, WorkFolder = @"C:\work\notes" }, rule))
             {
                 Assert.Null(dialog.WorkFolderProblem());
             }
-            using (var dialog = new SettingsDialog(new PluginSettings { WorkFolder = "" }, rule))
+            using (var dialog = new SettingsDialog(new PluginSettings { AiEnabled = true, WorkFolder = "" }, rule))
+            {
+                Assert.Null(dialog.WorkFolderProblem());
+            }
+            // AI가 꺼져 있으면 그 칸은 고칠 수 없으므로 검사하지 않는다.
+            using (var dialog = new SettingsDialog(new PluginSettings { AiEnabled = false, WorkFolder = "notes" }, rule))
             {
                 Assert.Null(dialog.WorkFolderProblem());
             }

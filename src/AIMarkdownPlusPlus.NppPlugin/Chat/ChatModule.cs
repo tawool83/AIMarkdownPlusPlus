@@ -14,6 +14,7 @@ namespace AIMarkdownPlusPlus.Chat
     /// </summary>
     public sealed class ChatModule : IFeatureModule
     {
+        private ModuleContext _context;
         private WorkspaceController _workspace;
 
         public string Name => "chat";
@@ -23,11 +24,13 @@ namespace AIMarkdownPlusPlus.Chat
 
         public void Initialize(ModuleContext context)
         {
+            _context = context;
             _workspace = new WorkspaceController(context);
 
             // 웹에서 오는 메시지는 경로를 싣지 않는다. 폴더는 호스트의 선택 창으로만 정한다. Design Ref: workspace-chat §7
             context.Web.On("chat.rendered", OnRendered);
-            context.Web.On("chat.pickWorkspace", payload => _workspace.Pick());
+            // 폴더 선택 창은 모달이다. WebView2의 메시지 처리기 안에서 띄우지 않고 처리기가 끝난 뒤에 띄운다.
+            context.Web.On("chat.pickWorkspace", payload => context.Ui.Post(() => _workspace.Pick()));
             context.Web.On("chat.revealWorkspace", payload => _workspace.Reveal());
         }
 
@@ -55,7 +58,8 @@ namespace AIMarkdownPlusPlus.Chat
         public void OnPanelVisibilityChanged(bool visible)
         {
             // 패널을 다시 열면 폴더가 아직 있는지 확인하고 수를 새로 센다.
-            if (visible) _workspace.Refresh();
+            // 페이지가 아직 준비되지 않았으면 OnWebReady가 한다 (처음 열 때 두 번 세지 않는다).
+            if (visible && _context.Web.IsReady) _workspace.Refresh();
         }
 
         public void OnWebReady()
