@@ -20,6 +20,8 @@
   <ItemGroup>
     <!-- 설정 창(SettingsDialog)을 화면에 띄우지 않고 값의 왕복만 검사한다 -->
     <Reference Include="System.Windows.Forms" />
+    <!-- 공급자 테스트가 가짜 HttpMessageHandler를 끼운다. 실제 API는 부르지 않는다 -->
+    <Reference Include="System.Net.Http" />
   </ItemGroup>
 
   <ItemGroup>
