@@ -641,23 +641,11 @@ namespace AIMarkdownPlusPlus
 
         private void ShowSettings()
         {
-            using (var dialog = new SettingsDialog(_settings.Current, WorkFolderProblem))
+            using (var dialog = new SettingsDialog(_settings.Current))
             {
                 if (dialog.ShowDialog(new NppWindow()) != DialogResult.OK) return;
                 _settings.Update(dialog.ApplyTo);
             }
-        }
-
-        /// <summary>
-        /// 설정 창이 쓰는 작업 폴더 검사. 경로 규칙은 Core에 있다.
-        /// Core의 형식을 쓰므로 따로 떼어 둔다 (Core DLL이 없을 때 설정 창 전체가 죽지 않게).
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static string WorkFolderProblem(string folder)
-        {
-            Core.Workspace.WorkspacePath workspace;
-            string reason;
-            return Core.Workspace.WorkspacePath.TryCreate(folder, out workspace, out reason) ? null : reason;
         }
 
         private void ShowAbout()

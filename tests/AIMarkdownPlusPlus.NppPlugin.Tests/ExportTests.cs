@@ -427,7 +427,6 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
                 OpenPdfAfterExport = true,
                 OpenHtmlAfterExport = true,
                 AiEnabled = true,
-                WorkFolder = @"C:\work\notes",
             };
             var result = new PluginSettings();
 
@@ -440,41 +439,9 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
         }
 
         [Fact]
-        public void The_work_folder_is_checked_with_the_rule_it_is_given()
-        {
-            // 경로 규칙은 Core에 있고 설정 창은 받은 검사만 부른다. Design Ref: workspace-chat §5.1
-            var asked = new List<string>();
-            Func<string, string> rule = folder =>
-            {
-                asked.Add(folder);
-                return folder.StartsWith("C:") ? null : "쓸 수 없는 경로";
-            };
-
-            using (var dialog = new SettingsDialog(new PluginSettings { AiEnabled = true, WorkFolder = "  notes " }, rule))
-            {
-                Assert.Equal("쓸 수 없는 경로", dialog.WorkFolderProblem());
-            }
-            using (var dialog = new SettingsDialog(new PluginSettings { AiEnabled = true, WorkFolder = @"C:\work\notes" }, rule))
-            {
-                Assert.Null(dialog.WorkFolderProblem());
-            }
-            using (var dialog = new SettingsDialog(new PluginSettings { AiEnabled = true, WorkFolder = "" }, rule))
-            {
-                Assert.Null(dialog.WorkFolderProblem());
-            }
-            // AI가 꺼져 있으면 그 칸은 고칠 수 없으므로 검사하지 않는다.
-            using (var dialog = new SettingsDialog(new PluginSettings { AiEnabled = false, WorkFolder = "notes" }, rule))
-            {
-                Assert.Null(dialog.WorkFolderProblem());
-            }
-
-            Assert.Equal(new[] { "notes", @"C:\work\notes" }, asked);
-        }
-
-        [Fact]
         public void Settings_that_the_dialog_does_not_show_are_left_alone()
         {
-            var target = new PluginSettings { DevToolsEnabled = true };
+            var target = new PluginSettings { DevToolsEnabled = true, WorkFolder = @"C:\work\notes" };
 
             using (var dialog = new SettingsDialog(new PluginSettings()))
             {
@@ -482,6 +449,8 @@ namespace AIMarkdownPlusPlus.NppPlugin.Tests
             }
 
             Assert.True(target.DevToolsEnabled);
+            // 작업 폴더는 설정 창에 없다. 메뉴와 채팅 패널에서 정한 값을 설정 창이 지우면 안 된다.
+            Assert.Equal(@"C:\work\notes", target.WorkFolder);
         }
     }
 }
