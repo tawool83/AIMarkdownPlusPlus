@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 using AIMarkdownPlusPlus.Infrastructure.Hosting;
@@ -40,6 +41,16 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         private readonly CheckBox _openHtml = NewCheckBox("HTML을 내보낸 뒤 열기");
 
         private readonly CheckBox _aiEnabled = NewCheckBox("AI 기능 사용");
+        private readonly ComboBox _provider = NewDropDown();
+        private readonly TextBox _claudeModel = new TextBox { Width = 260 };
+
+        // 저장된 키는 보여주지 않는다. 새로 입력한 값이 있을 때만 바꾼다. Design Ref: workspace-chat §14.6
+        private readonly TextBox _claudeKey = new TextBox { Width = 260, UseSystemPasswordChar = true };
+        private readonly Label _claudeKeyStatus = new Label { AutoSize = true, ForeColor = SystemColors.GrayText };
+        private readonly Button _clearClaudeKey = new Button { Text = "지우기", AutoSize = true };
+        private readonly List<string> _providerNames = new List<string>();
+        private bool _claudeKeyStored;
+        private bool _claudeKeyCleared;
 
         public SettingsDialog(PluginSettings current)
         {
@@ -118,6 +129,55 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             settings.OpenHtmlAfterExport = _openHtml.Checked;
 
             settings.AiEnabled = _aiEnabled.Checked;
+            settings.AiProvider = _providerNames[Math.Max(_provider.SelectedIndex, 0)];
+            settings.ClaudeModel = _claudeModel.Text.Trim();
+
+            string key = _claudeKey.Text.Trim();
+            if (key.Length > 0)
+            {
+                settings.ProtectedKeys[PluginSettings.ClaudeProviderName] = SecretProtector.Protect(key);
+            }
+            else if (_claudeKeyCleared)
+            {
+                settings.ProtectedKeys.Remove(PluginSettings.ClaudeProviderName);
+            }
+        }
+
+        /// <summary>테스트용: 키 입력란에 값을 넣는다.</summary>
+        internal void TypeClaudeKey(string key)
+        {
+            _claudeKey.Text = key;
+        }
+
+        /// <summary>테스트용: [지우기]를 누른다.</summary>
+        internal void ClearClaudeKey()
+        {
+            _claudeKeyCleared = true;
+            _claudeKey.Text = "";
+            ShowKeyStatus();
+        }
+
+        /// <summary>테스트용: 창에 있는 모든 글. 저장된 키가 보이지 않는지 확인한다.</summary>
+        internal string VisibleText()
+        {
+            var text = new System.Text.StringBuilder();
+            CollectText(this, text);
+            return text.ToString();
+        }
+
+        private static void CollectText(Control control, System.Text.StringBuilder text)
+        {
+            text.Append(control.Text).Append('\n');
+            foreach (Control child in control.Controls) CollectText(child, text);
+        }
+
+        private void ShowKeyStatus()
+        {
+            bool stored = _claudeKeyStored && !_claudeKeyCleared;
+            _claudeKeyStatus.Text = stored
+                ? "저장됨 (바꾸려면 새 키를 입력하세요)"
+                : _claudeKeyCleared && _claudeKeyStored ? "확인을 누르면 저장된 키를 지웁니다" : "저장된 키 없음";
+            _clearClaudeKey.Enabled = stored;
         }
 
         private void Fill(PluginSettings settings)
@@ -143,6 +203,26 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             _openHtml.Checked = settings.OpenHtmlAfterExport;
 
             _aiEnabled.Checked = settings.AiEnabled;
+
+            _providerNames.Add("");
+            _provider.Items.Add("선택 안 함");
+            _providerNames.Add(PluginSettings.ClaudeProviderName);
+            _provider.Items.Add("Claude (Anthropic)");
+            string provider = settings.AiProvider ?? "";
+            if (!_providerNames.Contains(provider))
+            {
+                // 이 창이 모르는 값(설정 파일을 직접 고친 경우)도 지우지 않고 그대로 둔다.
+                _providerNames.Add(provider);
+                _provider.Items.Add(provider);
+            }
+            _provider.SelectedIndex = _providerNames.IndexOf(provider);
+
+            _claudeModel.Text = settings.ClaudeModel ?? "";
+            string stored;
+            _claudeKeyStored = settings.ProtectedKeys != null &&
+                               settings.ProtectedKeys.TryGetValue(PluginSettings.ClaudeProviderName, out stored) &&
+                               !string.IsNullOrEmpty(stored);
+            ShowKeyStatus();
         }
 
         // ── 화면 구성 ────────────────────────────────────────────────────────
@@ -190,8 +270,33 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             AddRow(grid, null, _aiEnabled);
             AddRow(grid, null, NewHint(
                 "켜면 채팅 패널과 작업 폴더 메뉴가 생깁니다.\r\n" +
-                "작업 폴더는 자주 바뀌므로 여기에 두지 않습니다. 플러그인 메뉴나 채팅 패널에서 지정합니다.\r\n" +
-                "공급자 설정은 다음 단계에서 추가됩니다."));
+                "작업 폴더는 자주 바뀌므로 여기에 두지 않습니다. 플러그인 메뉴나 채팅 패널에서 지정합니다."));
+
+            AddRow(grid, "AI 공급자", _provider);
+            AddRow(grid, "Claude 모델", _claudeModel);
+            AddRow(grid, null, NewHint("모델 ID를 적습니다 (예: " + PluginSettings.DefaultClaudeModel + ")."));
+
+            _clearClaudeKey.Click += (sender, e) => ClearClaudeKey();
+            _claudeKey.TextChanged += (sender, e) =>
+            {
+                // 새 키를 적기 시작하면 [지우기]는 없던 일로 한다.
+                if (_claudeKey.Text.Length > 0 && _claudeKeyCleared)
+                {
+                    _claudeKeyCleared = false;
+                    ShowKeyStatus();
+                }
+            };
+            var keyRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+            _claudeKey.Margin = new Padding(0, 1, 6, 0);
+            _clearClaudeKey.Margin = new Padding(0);
+            keyRow.Controls.Add(_claudeKey);
+            keyRow.Controls.Add(_clearClaudeKey);
+            AddRow(grid, "Claude API 키", keyRow);
+            AddRow(grid, null, _claudeKeyStatus);
+            AddRow(grid, null, NewHint(
+                "키는 이 PC의 Windows 계정으로 암호화해 저장합니다. 저장한 키는 다시 보여주지 않고, " +
+                "설정 파일을 다른 PC로 옮기면 키를 다시 입력해야 합니다.\r\n" +
+                "질문과 함께 붙인 내용은 고른 공급자의 서버로 전송됩니다."));
             return NewPage("AI", grid);
         }
 

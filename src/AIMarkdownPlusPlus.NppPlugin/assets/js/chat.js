@@ -1,12 +1,34 @@
-// 채팅 페이지: 작업 폴더의 상태 표시와 입력창.
-// Design Ref: workspace-chat §4.4, §5.1 - 로직은 호스트(C#)에 두고 여기서는 화면 조작만 한다.
-// 대화(보내기, 답변 표시)는 C 단계에서 추가한다.
+// 채팅 페이지: 작업 폴더의 상태, 대화 목록, 입력창.
+// Design Ref: workspace-chat §4.4, §5.1, §14.10, §14.11 - 로직은 호스트(C#)에 두고 여기서는 화면 조작만 한다.
+// 웹은 네트워크에 나가지 않는다. 질문은 호스트로 보내고, 답은 호스트가 흘려보내 준다.
 import { on, post } from './bridge.js';
 
 const workspace = document.getElementById('workspace');
 const notice = document.getElementById('notice');
 const noticeText = document.getElementById('notice-text');
 const empty = document.getElementById('empty');
+const messages = document.getElementById('messages');
+const turns = document.getElementById('turns');
+const setup = document.getElementById('setup');
+const setupText = document.getElementById('setup-text');
+const input = document.getElementById('input');
+const send = document.getElementById('send');
+const hint = document.getElementById('send-hint');
+const newChat = document.getElementById('new-chat');
+
+// 호스트가 마지막으로 알려 준 상태. 호스트가 기준이고 여기는 사본이다.
+let chat = { ready: null, reason: null, provider: null, model: null, busy: false };
+let lastWorkspace = { scanning: false, documentCount: null };
+// 보내기를 누른 뒤 호스트의 답(chat.state)을 기다리는 중. 두 번 보내지 않게 한다.
+let waitingForHost = false;
+let workspaceHint = '';
+
+const REASONS = {
+  'no-provider': 'AI 공급자를 설정해 주세요.',
+  'no-key': 'API 키를 입력해 주세요.',
+  'bad-key': '저장된 API 키를 이 PC에서 풀 수 없습니다. 설정에서 키를 다시 입력해 주세요.',
+  'no-model': '모델을 설정해 주세요.',
+};
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -21,6 +43,8 @@ function button(text, type) {
   node.addEventListener('click', () => post(type, {}));
   return node;
 }
+
+// ── 작업 폴더 ────────────────────────────────────────────────────────────
 
 function countText(payload) {
   if (payload.scanning) return '파일을 세는 중...';
@@ -44,7 +68,7 @@ function renderWorkspace(payload) {
     const path = element('div', 'workspace-path', payload.path);
     path.title = payload.path;
     workspace.append(title, path, element('div', 'workspace-count', countText(payload)));
-    empty.textContent = '작업 폴더가 준비됐습니다.';
+    workspaceHint = '작업 폴더가 준비됐습니다.';
     return;
   }
 
@@ -52,23 +76,142 @@ function renderWorkspace(payload) {
     const message = element('div', 'workspace-problem', '폴더를 찾을 수 없습니다: ' + payload.path);
     message.title = payload.path;
     workspace.append(message, button('다시 지정', 'chat.pickWorkspace'));
-    empty.textContent = '';
+    workspaceHint = '';
     return;
   }
 
   workspace.append(
     element('div', 'workspace-intro', '작업 폴더를 지정하면 그 폴더의 문서를 상대로 대화할 수 있습니다.'),
     button('작업 폴더 지정', 'chat.pickWorkspace'));
-  empty.textContent = '';
+  workspaceHint = '';
+}
+
+// ── 대화 ─────────────────────────────────────────────────────────────────
+
+/** 맨 아래를 보고 있을 때만 새 글을 따라 내려간다. 위로 올려 읽는 중이면 그대로 둔다. */
+function keepAtBottom(change) {
+  const atBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 24;
+  change();
+  if (atBottom) messages.scrollTop = messages.scrollHeight;
+}
+
+function statusOf(turn, thinking) {
+  switch (turn.state) {
+    case 'streaming':
+      if (turn.text) return '';
+      return thinking ? '생각하는 중...' : '답변을 기다리는 중...';
+    case 'max-tokens':
+      return '답변이 길어 중간에 끊겼습니다.';
+    case 'refused':
+      return '모델이 이 요청에 답하지 않았습니다.';
+    case 'cancelled':
+      return '중단됨';
+    case 'error':
+      return turn.error || '요청을 처리하지 못했습니다.';
+    default:
+      return '';
+  }
+}
+
+function canRetry(state) {
+  return state === 'error' || state === 'cancelled' || state === 'refused';
+}
+
+/** 말풍선 하나를 그린다. 답의 글은 지금은 글자 그대로 보여준다(Markdown 표시는 다음 module). */
+function renderTurn(node, turn, thinking) {
+  node.className = 'turn ' + (turn.role === 'user' ? 'user' : 'assistant');
+  node.dataset.id = turn.id;
+  node.dataset.state = turn.state;
+  node.textContent = '';
+
+  // 거절된 답은 받은 글을 보여주지 않는다.
+  const text = turn.state === 'refused' ? '' : (turn.text || '');
+  if (text) node.append(element('div', 'turn-text', text));
+
+  const status = statusOf(turn, thinking);
+  if (status) {
+    const line = element('div', 'turn-status', status);
+    if (turn.state === 'error') line.classList.add('problem');
+    node.append(line);
+  }
+  if (turn.role !== 'user' && canRetry(turn.state)) {
+    const retry = button('다시 시도', 'chat.retry');
+    retry.classList.add('retry');
+    node.append(retry);
+  }
+}
+
+function findTurn(id) {
+  for (const node of turns.children) {
+    if (node.dataset.id === id) return node;
+  }
+  return null;
+}
+
+function addTurn(turn) {
+  // 다시 시도는 마지막 답에서만 한다.
+  for (const old of turns.querySelectorAll('.retry')) old.remove();
+
+  const node = element('div');
+  renderTurn(node, turn, false);
+  turns.append(node);
+}
+
+function refreshEmpty() {
+  empty.hidden = turns.children.length > 0;
+  empty.textContent = chat.ready ? (workspaceHint ? workspaceHint + ' ' : '') + '무엇이든 물어보세요.' : workspaceHint;
+  newChat.hidden = turns.children.length === 0;
+}
+
+function refreshComposer() {
+  const ready = chat.ready === true;
+
+  setup.hidden = ready || chat.ready === null;
+  setupText.textContent = REASONS[chat.reason] || 'AI 공급자를 설정해 주세요.';
+
+  input.disabled = !ready;
+  send.textContent = chat.busy ? '중단' : '보내기';
+  send.disabled = chat.busy ? false : (!ready || waitingForHost || input.value.trim() === '');
+  hint.textContent = ready ? [chat.provider, chat.model].filter(Boolean).join(' · ') : '';
+  refreshEmpty();
+}
+
+/** 지금 화면의 상태를 호스트에 알린다. 진단과 smoke test에 쓴다. 대화 내용은 싣지 않는다. */
+function report() {
+  const last = turns.lastElementChild;
+  const lastText = last ? last.querySelector('.turn-text') : null;
+  post('chat.rendered', {
+    state: workspace.dataset.state || null,
+    scanning: lastWorkspace.scanning === true,
+    documentCount: typeof lastWorkspace.documentCount === 'number' ? lastWorkspace.documentCount : null,
+    ready: chat.ready,
+    busy: chat.busy === true,
+    turns: turns.children.length,
+    lastState: last ? last.dataset.state : null,
+    lastChars: lastText ? lastText.textContent.length : 0,
+  });
+}
+
+function submit() {
+  if (chat.busy) {
+    post('chat.cancel', {});
+    return;
+  }
+
+  const text = input.value.trim();
+  if (!chat.ready || waitingForHost || text === '') return;
+
+  // 입력창은 호스트가 질문을 받아들인 뒤(chat.turn)에 비운다. 거절되면 글이 남는다.
+  waitingForHost = true;
+  refreshComposer();
+  post('chat.send', { text: text });
 }
 
 on('chat.workspace', (payload) => {
   renderWorkspace(payload);
-  post('chat.rendered', {
-    state: workspace.dataset.state,
-    scanning: payload.scanning === true,
-    documentCount: typeof payload.documentCount === 'number' ? payload.documentCount : null,
-  });
+  lastWorkspace = payload;
+  refreshEmpty();
+  report();
 });
 
 on('chat.notice', (payload) => {
@@ -76,6 +219,58 @@ on('chat.notice', (payload) => {
   notice.dataset.kind = payload.kind === 'error' ? 'error' : 'info';
   notice.hidden = !payload.text;
 });
+
+on('chat.state', (payload) => {
+  chat = payload;
+  waitingForHost = false;
+  refreshComposer();
+  report();
+});
+
+on('chat.conversation', (payload) => {
+  turns.textContent = '';
+  for (const turn of payload.turns || []) addTurn(turn);
+  messages.scrollTop = messages.scrollHeight;
+  refreshEmpty();
+  report();
+});
+
+on('chat.turn', (payload) => {
+  keepAtBottom(() => addTurn(payload));
+  if (payload.role === 'user') {
+    input.value = '';
+    // 방금 보낸 질문은 항상 보이게 한다.
+    messages.scrollTop = messages.scrollHeight;
+  }
+  refreshEmpty();
+});
+
+on('chat.delta', (payload) => {
+  const node = findTurn(payload.id);
+  if (!node) return;
+  keepAtBottom(() => renderTurn(
+    node, { id: payload.id, role: 'assistant', text: payload.text, state: 'streaming' }, payload.thinking === true));
+});
+
+on('chat.done', (payload) => {
+  const node = findTurn(payload.id);
+  if (!node) return;
+  keepAtBottom(() => renderTurn(
+    node, { id: payload.id, role: 'assistant', text: payload.text, state: payload.state, error: payload.error }, false));
+  report();
+});
+
+send.addEventListener('click', submit);
+input.addEventListener('input', refreshComposer);
+input.addEventListener('keydown', (event) => {
+  // 한글처럼 조합 중인 글자를 확정하는 Enter는 보내기가 아니다.
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  submit();
+});
+
+newChat.addEventListener('click', () => post('chat.new', {}));
+document.getElementById('open-settings').addEventListener('click', () => post('chat.openSettings', {}));
 
 document.getElementById('notice-close').addEventListener('click', () => {
   notice.hidden = true;

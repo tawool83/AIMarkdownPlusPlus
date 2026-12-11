@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace AIMarkdownPlusPlus.Infrastructure.Settings
 {
@@ -30,7 +31,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
     /// </summary>
     public sealed class PluginSettings
     {
-        public const int CurrentSchemaVersion = 2;
+        public const int CurrentSchemaVersion = 3;
 
         public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
@@ -72,6 +73,28 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
         /// </summary>
         public string WorkFolder { get; set; } = "";
 
+        /// <summary>쓸 AI 공급자. 비어 있으면 고르지 않은 것이다. Design Ref: workspace-chat §14.6</summary>
+        public string AiProvider { get; set; } = "";
+
+        public const string ClaudeProviderName = "claude";
+        public const string DefaultClaudeModel = "claude-opus-5-5";
+
+        public string ClaudeModel { get; set; } = DefaultClaudeModel;
+
+        /// <summary>OpenAI 호환 엔드포인트. "/v1"까지 적는다. (공급자는 module-9에서 들어온다)</summary>
+        public string OpenAiBaseUrl { get; set; } = "http://localhost:11434/v1";
+
+        public string OpenAiModel { get; set; } = "";
+
+        /// <summary>
+        /// 공급자 이름 → DPAPI로 암호화한 API 키(base64). 평문 키는 어디에도 저장하지 않는다.
+        /// 값은 SecretProtector로만 만들고 푼다.
+        /// </summary>
+        public Dictionary<string, string> ProtectedKeys { get; set; } = new Dictionary<string, string>();
+
+        /// <summary>"내용이 외부로 전송된다"는 고지를 확인한 대상. Design Ref: workspace-chat §14.8</summary>
+        public List<string> AiNoticeAccepted { get; set; } = new List<string>();
+
         // 진단
         public bool DevToolsEnabled { get; set; }
 
@@ -81,8 +104,15 @@ namespace AIMarkdownPlusPlus.Infrastructure.Settings
             if (FileExtensions == null) FileExtensions = "";
             if (CustomCss == null) CustomCss = "";
             WorkFolder = (WorkFolder ?? "").Trim();
+            AiProvider = (AiProvider ?? "").Trim().ToLowerInvariant();
+            ClaudeModel = (ClaudeModel ?? "").Trim();
+            OpenAiBaseUrl = (OpenAiBaseUrl ?? "").Trim();
+            OpenAiModel = (OpenAiModel ?? "").Trim();
+            if (ProtectedKeys == null) ProtectedKeys = new Dictionary<string, string>();
+            if (AiNoticeAccepted == null) AiNoticeAccepted = new List<string>();
 
             // 2: ActiveTab이 없어지고(채팅이 별도 패널이 됐다) WorkFolder가 생겼다. 이전 파일의 ActiveTab은 읽을 때 버려진다.
+            // 3: AI 공급자 설정이 생겼다. 이전 파일에는 없으므로 기본값으로 시작한다.
             SchemaVersion = CurrentSchemaVersion;
             if (!Enum.IsDefined(typeof(ThemeMode), Theme)) Theme = ThemeMode.FollowNpp;
             if (!Enum.IsDefined(typeof(PdfOrientation), PdfOrientation)) PdfOrientation = PdfOrientation.Portrait;

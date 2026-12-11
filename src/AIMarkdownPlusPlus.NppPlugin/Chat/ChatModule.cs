@@ -9,13 +9,14 @@ namespace AIMarkdownPlusPlus.Chat
     /// <summary>
     /// AI 채팅 모듈. 채팅 패널(chat.html)의 주인이다. Design Ref: workspace-chat §4.4, §5.3
     ///
-    /// 지금은 작업 폴더의 상태를 보여주고 지정하는 데까지다. 작업 폴더의 흐름은 WorkspaceController가 맡는다.
-    /// 대화는 C 단계에서 추가한다.
+    /// 작업 폴더의 흐름은 WorkspaceController가, 대화는 ChatController가 맡는다. 여기서는 웹 메시지를 둘에 잇는다.
     /// </summary>
     public sealed class ChatModule : IFeatureModule
     {
         private ModuleContext _context;
         private WorkspaceController _workspace;
+        private ProviderFactory _providers;
+        private ChatController _chat;
 
         public string Name => "chat";
 
@@ -26,12 +27,32 @@ namespace AIMarkdownPlusPlus.Chat
         {
             _context = context;
             _workspace = new WorkspaceController(context);
+            _providers = ProviderFactory.FromEnvironment();
+            _chat = new ChatController(context, _providers.Resolve);
 
             // 웹에서 오는 메시지는 경로를 싣지 않는다. 폴더는 호스트의 선택 창으로만 정한다. Design Ref: workspace-chat §7
             context.Web.On("chat.rendered", OnRendered);
             // 폴더 선택 창은 모달이다. WebView2의 메시지 처리기 안에서 띄우지 않고 처리기가 끝난 뒤에 띄운다.
             context.Web.On("chat.pickWorkspace", payload => context.Ui.Post(() => _workspace.Pick()));
             context.Web.On("chat.revealWorkspace", payload => _workspace.Reveal());
+
+            // 대화. 웹이 보내는 것 가운데 사용자 입력은 질문 글 하나뿐이다. Design Ref: workspace-chat §14.10
+            // 보내기는 확인 창을 띄울 수 있으므로 처리기가 끝난 뒤에 한다.
+            context.Web.On("chat.send", payload =>
+            {
+                string text = (string)payload["text"];
+                context.Ui.Post(() => _chat.Send(text));
+            });
+            context.Web.On("chat.cancel", payload => _chat.Cancel());
+            context.Web.On("chat.retry", payload => context.Ui.Post(() => _chat.Retry()));
+            context.Web.On("chat.new", payload => _chat.NewConversation());
+            context.Web.On("chat.openSettings", payload => context.Ui.Post(() => context.App.OpenSettings()));
+        }
+
+        /// <summary>질문을 보낸다. smoke test가 쓴다.</summary>
+        internal void Ask(string text)
+        {
+            _chat.Send(text);
         }
 
         public void Execute(string commandKey)
@@ -66,24 +87,32 @@ namespace AIMarkdownPlusPlus.Chat
         {
             // 새로 로드된 페이지는 이전 상태를 모른다.
             _workspace.Refresh();
+            _chat.OnWebReady();
         }
 
         public void OnSettingsChanged(PluginSettings settings)
         {
             _workspace.OnSettingsChanged(settings);
+            _chat.OnSettingsChanged(settings);
         }
 
         public void Shutdown()
         {
+            if (_chat != null) _chat.Shutdown();
             if (_workspace != null) _workspace.Shutdown();
+            if (_providers != null) _providers.Dispose();
         }
 
         private void OnRendered(JObject payload)
         {
-            // 경로는 싣지 않는다. 상태와 수만 남긴다.
+            // 경로도 대화 내용도 싣지 않는다. 상태와 수만 남긴다.
             Logger.Info("Chat rendered: state=" + (string)payload["state"] +
                         ", scanning=" + (string)payload["scanning"] +
-                        ", documents=" + (string)payload["documentCount"]);
+                        ", documents=" + (string)payload["documentCount"] +
+                        ", ready=" + (string)payload["ready"] +
+                        ", busy=" + (string)payload["busy"] +
+                        ", turns=" + (string)payload["turns"] +
+                        ", last=" + (string)payload["lastState"]);
 
             Action<JObject> handler = Rendered;
             if (handler != null) handler(payload);

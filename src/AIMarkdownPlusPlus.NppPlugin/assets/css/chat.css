@@ -171,6 +171,65 @@ body {
   cursor: default;
 }
 
+/* ── 대화 (Design Ref: workspace-chat §14.11) ───────────────────────────── */
+
+.turn {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+
+.turn.user {
+  margin-left: 24px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+/* 답의 글은 지금은 글자 그대로 보여준다. 줄바꿈과 들여쓰기를 지킨다. */
+.turn-text {
+  white-space: pre-wrap;
+}
+
+.turn-status {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+.turn-status.problem {
+  color: #cf222e;
+}
+
+.turn .retry {
+  font-size: 13px;
+}
+
+.setup {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.composer-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.composer textarea:disabled {
+  background: var(--surface);
+  color: var(--muted);
+}
+
 /* 낮은 패널(처음 붙는 아래쪽 자리는 높이가 200px쯤이다): 입력창과 버튼을 한 줄에 놓고 안내 글은 버튼의 툴팁으로만 둔다.
    머리 영역과 입력창이 항상 보이고, 가운데 대화 영역이 남는 높이를 쓴다. */
 @media (max-height: 280px) {
@@ -205,5 +264,13 @@ body {
 
   .hint {
     display: none;
+  }
+
+  .turn {
+    margin-bottom: 6px;
+  }
+
+  .setup {
+    padding: 3px 12px;
   }
 }

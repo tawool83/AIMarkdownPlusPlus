@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+using AIMarkdownPlusPlus.Core.Providers;
+using Newtonsoft.Json.Linq;
+
+namespace AIMarkdownPlusPlus.Chat
+{
+    public enum ChatMessageState
+    {
+        /// <summary>user 차례이거나, 끝까지 받은 답.</summary>
+        Completed,
+        Streaming,
+        /// <summary>길이 한도에 닿아 끊긴 답. 받은 데까지는 온전하다.</summary>
+        MaxTokens,
+        Refused,
+        Cancelled,
+        Error,
+    }
+
+    /// <summary>화면에 보이는 말풍선 하나.</summary>
+    public sealed class ChatMessage
+    {
+        public ChatMessage(string id, ChatRole role, string text)
+        {
+            Id = id;
+            Role = role;
+            Text = text ?? "";
+        }
+
+        public string Id { get; }
+
+        public ChatRole Role { get; }
+
+        public string Text { get; set; }
+
+        public ChatMessageState State { get; set; } = ChatMessageState.Completed;
+
+        /// <summary>사용자에게 보이는 오류 글. State가 Error일 때만 있다.</summary>
+        public string Error { get; set; }
+
+        public string Provider { get; set; }
+
+        public string Model { get; set; }
+
+        /// <summary>공급자가 돌려준 내용 블록. 끝까지 받은 답에만 있다.</summary>
+        public JArray Raw { get; set; }
+
+        /// <summary>웹에 보내는 상태 이름. Design Ref: workspace-chat §14.10</summary>
+        public string StateName
+        {
+            get
+            {
+                switch (State)
+                {
+                    case ChatMessageState.Streaming: return "streaming";
+                    case ChatMessageState.MaxTokens: return "max-tokens";
+                    case ChatMessageState.Refused: return "refused";
+                    case ChatMessageState.Cancelled: return "cancelled";
+                    case ChatMessageState.Error: return "error";
+                    default: return "completed";
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 대화 한 건. 지금은 메모리에만 있다(저장은 module-7). Design Ref: workspace-chat §14.7
+    /// 차례는 항상 질문 하나와 답 하나의 짝으로 쌓인다.
+    /// </summary>
+    public sealed class ChatSession
+    {
+        private readonly List<ChatMessage> _messages = new List<ChatMessage>();
+        private int _nextId;
+
+        public IReadOnlyList<ChatMessage> Messages => _messages;
+
+        /// <summary>질문과, 그 답이 들어갈 빈 말풍선을 더한다.</summary>
+        public ChatMessage AddExchange(string question, out ChatMessage answer)
+        {
+            var user = new ChatMessage(NextId(), ChatRole.User, question);
+            answer = new ChatMessage(NextId(), ChatRole.Assistant, "") { State = ChatMessageState.Streaming };
+            _messages.Add(user);
+            _messages.Add(answer);
+            return user;
+        }
+
+        /// <summary>
+        /// 마지막 답이 끝까지 오지 않았으면(오류, 중단, 거절) 그 질문과 답을 빼고 질문 글을 돌려준다.
+        /// 다시 시도할 것이 없으면 null.
+        /// </summary>
+        public string RemoveLastFailedExchange()
+        {
+            if (_messages.Count < 2) return null;
+
+            ChatMessage answer = _messages[_messages.Count - 1];
+            ChatMessage user = _messages[_messages.Count - 2];
+            if (answer.Role != ChatRole.Assistant || user.Role != ChatRole.User) return null;
+            if (answer.State != ChatMessageState.Error && answer.State != ChatMessageState.Cancelled &&
+                answer.State != ChatMessageState.Refused)
+            {
+                return null;
+            }
+
+            _messages.RemoveRange(_messages.Count - 2, 2);
+            return user.Text;
+        }
+
+        public void Clear()
+        {
+            _messages.Clear();
+        }
+
+        /// <summary>
+        /// 공급자에게 보낼 이력. 끝까지 받은 답과 그 질문만 넣고, 그 뒤에 지금의 질문을 붙인다.
+        /// 끝나지 않은 답(오류, 중단, 거절)은 화면에는 남지만 여기서는 질문과 함께 뺀다:
+        /// 반쯤 받은 블록을 다시 보내면 공급자가 요청을 거절한다. Design Ref: workspace-chat §14.4
+        /// </summary>
+        public IReadOnlyList<ChatTurn> BuildHistory(ChatMessage currentQuestion)
+        {
+            var turns = new List<ChatTurn>();
+
+            for (int i = 0; i + 1 < _messages.Count; i += 2)
+            {
+                ChatMessage user = _messages[i];
+                ChatMessage answer = _messages[i + 1];
+                if (ReferenceEquals(user, currentQuestion)) break;
+
+                bool whole = answer.State == ChatMessageState.Completed || answer.State == ChatMessageState.MaxTokens;
+                bool empty = answer.Text.Length == 0 && (answer.Raw == null || answer.Raw.Count == 0);
+                if (!whole || empty) continue;
+
+                turns.Add(new ChatTurn(ChatRole.User, user.Text));
+                turns.Add(new ChatTurn(ChatRole.Assistant, answer.Text, answer.Provider, answer.Raw));
+            }
+
+            turns.Add(new ChatTurn(ChatRole.User, currentQuestion.Text));
+            return turns;
+        }
+
+        private string NextId()
+        {
+            return "m" + (++_nextId).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
+}

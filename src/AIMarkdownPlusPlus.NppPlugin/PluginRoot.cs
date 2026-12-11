@@ -65,6 +65,22 @@ namespace AIMarkdownPlusPlus
                 Manifest.Panel != null ? Commands[Manifest.Panel.ToggleCommandKey] : -1;
         }
 
+        /// <summary>모듈에 넘기는 IAppCommands.</summary>
+        private sealed class AppCommands : IAppCommands
+        {
+            private readonly PluginRoot _root;
+
+            public AppCommands(PluginRoot root)
+            {
+                _root = root;
+            }
+
+            public void OpenSettings()
+            {
+                _root.RunRootCommand(SettingsCommand);
+            }
+        }
+
         /// <summary>모듈에 넘기는 IModuleMenu.</summary>
         private sealed class SlotMenu : IModuleMenu
         {
@@ -161,7 +177,7 @@ namespace AIMarkdownPlusPlus
 
                 var context = new ModuleContext(
                     _host, editor, panel.Router, panel.Page, _settings, clipboard, dialogs, _ui,
-                    panel, new SlotMenu(this, slot), folderPanel);
+                    panel, new SlotMenu(this, slot), folderPanel, new AppCommands(this));
 
                 // 예외를 여기서 삼키지 않는다. 한 모듈이라도 초기화하지 못하면(예: Core DLL이 없다) 시작 실패로 본다.
                 // 삼키면 반쯤 만들어진 모듈이 메뉴에 남아 누를 때마다 오류가 난다. Design Ref: workspace-chat §4.5
@@ -174,7 +190,8 @@ namespace AIMarkdownPlusPlus
                 var chat = (ChatModule)_slots[1].Module;
                 _smokeProbe = new SmokeProbe(
                     _ui, editor, _slots[0].Panel.Page, viewer, _settings, _configDirectory,
-                    (module, key) => RunModuleCommand(_slots.First(slot => slot.Manifest.Name == module), key));
+                    (module, key) => RunModuleCommand(_slots.First(slot => slot.Manifest.Name == module), key),
+                    chat.Ask);
                 viewer.Rendered += _smokeProbe.OnViewerRendered;
                 chat.Rendered += _smokeProbe.OnChatRendered;
             }

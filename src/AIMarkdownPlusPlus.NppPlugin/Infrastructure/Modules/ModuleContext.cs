@@ -20,7 +20,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
             IUiDispatcher ui,
             IPanel panel = null,
             IModuleMenu menu = null,
-            IFolderPanel folderPanel = null)
+            IFolderPanel folderPanel = null,
+            IAppCommands app = null)
         {
             Host = host ?? throw new ArgumentNullException(nameof(host));
             Editor = editor ?? throw new ArgumentNullException(nameof(editor));
@@ -33,6 +34,7 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
             Panel = panel ?? NullPanel.Instance;
             Menu = menu ?? NullModuleMenu.Instance;
             FolderPanel = folderPanel ?? NullFolderPanel.Instance;
+            App = app ?? NullAppCommands.Instance;
         }
 
         public INppHost Host { get; }
@@ -60,5 +62,8 @@ namespace AIMarkdownPlusPlus.Infrastructure.Modules
 
         /// <summary>Notepad++의 "폴더를 작업 영역으로" 창.</summary>
         public IFolderPanel FolderPanel { get; }
+
+        /// <summary>설정 창 열기처럼 모듈 바깥에 있는 동작.</summary>
+        public IAppCommands App { get; }
     }
 }

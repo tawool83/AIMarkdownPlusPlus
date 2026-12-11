@@ -24,6 +24,13 @@ namespace AIMarkdownPlusPlus
         private const int ScrollSettleMs = 700;
         private const int TargetLine = 120;
         private const int ChatTimeoutMs = 15000;
+        private const int AnswerTimeoutMs = 45000;
+
+        /// <summary>
+        /// 채팅에 질문을 보내 볼지와 그 방식. ProviderFactory가 같은 변수를 읽는다.
+        /// "fake"면 답이 끝까지 와야 하고, "badkey"면 인증 오류로 끝나야 한다.
+        /// </summary>
+        private const string AiVariable = "AIMDPP_SMOKE_AI";
 
         /// <summary>이 환경 변수가 1이면 확인을 마친 뒤 Notepad++를 닫지 않는다. 화면을 직접 볼 때 쓴다.</summary>
         private const string HoldVariable = "AIMDPP_SMOKE_HOLD";
@@ -64,6 +71,8 @@ namespace AIMarkdownPlusPlus
         private readonly ISettingsStore _settings;
         private readonly string _outputDirectory;
         private readonly Action<string, string> _runCommand;
+        private readonly Action<string> _ask;
+        private bool _asked;
         private IUiTimer _timer;
         private string _renderProblem;
         private string _viewerProblem;
@@ -71,9 +80,10 @@ namespace AIMarkdownPlusPlus
 
         public SmokeProbe(
             IUiDispatcher ui, IEditorGateway editor, IWebPage page, ViewerModule viewer,
-            ISettingsStore settings, string outputDirectory, Action<string, string> runCommand)
+            ISettingsStore settings, string outputDirectory, Action<string, string> runCommand, Action<string> ask)
         {
             _runCommand = runCommand;
+            _ask = ask;
             _ui = ui;
             _editor = editor;
             _page = page;
@@ -223,7 +233,7 @@ namespace AIMarkdownPlusPlus
             return null;
         }
 
-        /// <summary>채팅 패널이 작업 폴더 상태를 그렸다.</summary>
+        /// <summary>채팅 패널이 작업 폴더나 대화의 상태를 그렸다.</summary>
         public void OnChatRendered(JObject payload)
         {
             if (!_waitingForChat) return;
@@ -231,10 +241,44 @@ namespace AIMarkdownPlusPlus
             // 파일을 세는 중이면 끝난 뒤의 보고를 기다린다.
             if ((bool?)payload["scanning"] == true) return;
 
+            string mode = Environment.GetEnvironmentVariable(AiVariable);
+            if (string.IsNullOrEmpty(mode))
+            {
+                _waitingForChat = false;
+                _timer.Stop();
+                RunExtraCommand();
+                Finish(null);
+                return;
+            }
+
+            // 질문을 하나 보내고 답이 끝날 때까지의 보고를 기다린다. Design Ref: workspace-chat §14.14
+            if (!_asked)
+            {
+                // 대화 상태(chat.state)가 화면에 반영된 뒤에 보낸다.
+                if (payload["ready"] == null || payload["ready"].Type == JTokenType.Null) return;
+
+                _asked = true;
+                _timer.Start(AnswerTimeoutMs, () =>
+                {
+                    if (!_waitingForChat) return;
+                    _waitingForChat = false;
+                    Finish("the chat did not finish answering");
+                });
+                _ask("ping");
+                return;
+            }
+
+            int turns = (int?)payload["turns"] ?? 0;
+            string last = (string)payload["lastState"];
+            if ((bool?)payload["busy"] == true || turns < 2 || last == null || last == "streaming") return;
+
             _waitingForChat = false;
             _timer.Stop();
-            RunExtraCommand();
-            Finish(null);
+            Logger.Info("Smoke chat: mode=" + mode + ", turns=" + turns + ", last=" + last +
+                        ", answerChars=" + (string)payload["lastChars"]);
+
+            string expected = mode == "badkey" ? "error" : "completed";
+            Finish(last == expected ? null : "the chat ended as '" + last + "', expected '" + expected + "'");
         }
 
         /// <summary>

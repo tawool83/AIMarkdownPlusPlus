@@ -109,7 +109,8 @@ namespace AIMarkdownPlusPlus.Tests
         public void Core_does_not_reference_UI_or_host_assemblies()
         {
             Assembly core = typeof(CoreInfo).Assembly;
-            string[] forbidden = { "System.Windows.Forms", "Microsoft.Web.WebView2", "PresentationFramework", "Newtonsoft.Json", "AIMarkdownPlusPlus" };
+            // Newtonsoft.Json은 허용한다: 공급자가 JSON을 만들고 읽는다 (workspace-chat §14.2).
+            string[] forbidden = { "System.Windows.Forms", "Microsoft.Web.WebView2", "PresentationFramework", "AIMarkdownPlusPlus" };
 
             var violations = core.GetReferencedAssemblies()
                 .Select(a => a.Name)
@@ -118,6 +119,48 @@ namespace AIMarkdownPlusPlus.Tests
 
             Assert.True(violations.Count == 0,
                 "Core가 금지된 어셈블리를 참조합니다: " + string.Join(", ", violations));
+        }
+
+        private static IEnumerable<string> SourceFilesUsing(string word)
+        {
+            string src = Path.GetDirectoryName(PluginSourceRoot());
+            return Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
+                .Where(file => !file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) &&
+                               !file.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar))
+                .Where(file => Regex.IsMatch(File.ReadAllText(file), @"\b" + word + @"\b"))
+                .Select(file => file.Substring(src.Length + 1).Replace('\\', '/'));
+        }
+
+        [Fact]
+        public void Only_the_providers_in_Core_touch_the_network()
+        {
+            // Design Ref: workspace-chat §14.2 - 네트워크로 나가는 곳은 Core/Providers 한 곳이다.
+            // (WebView2가 원격 이미지를 받는 것은 브라우저의 일이고 설정으로 따로 막는다.)
+            var outside = SourceFilesUsing("(HttpClient|HttpWebRequest|WebClient|TcpClient|Socket)")
+                .Where(file => !file.StartsWith("AIMarkdownPlusPlus.Core/Providers/"))
+                .ToList();
+
+            Assert.True(outside.Count == 0, "Core/Providers 밖에서 네트워크를 씁니다: " + string.Join(", ", outside));
+        }
+
+        [Fact]
+        public void Only_SecretProtector_uses_DPAPI()
+        {
+            // Design Ref: workspace-chat §14.2 - 키를 암호화하고 푸는 곳은 한 곳이다.
+            var files = SourceFilesUsing("ProtectedData").ToList();
+
+            Assert.Equal(new[] { "AIMarkdownPlusPlus.NppPlugin/Infrastructure/Settings/SecretProtector.cs" }, files);
+        }
+
+        [Fact]
+        public void The_chat_page_keeps_the_strict_content_security_policy()
+        {
+            // 웹은 네트워크에 나가지 않는다. AI 호출은 호스트가 한다. Design Ref: workspace-chat §14.13
+            string chat = File.ReadAllText(Path.Combine(PluginSourceRoot(), "assets", "chat.html"));
+
+            Assert.Contains("default-src 'none'", chat);
+            Assert.DoesNotContain("connect-src", chat);
+            Assert.DoesNotContain("'unsafe-eval'", chat);
         }
 
         [Fact]
